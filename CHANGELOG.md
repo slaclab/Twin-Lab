@@ -13,6 +13,17 @@ Entries do not replace the commit history or PR validation records.
   unclean interruption; list local job status with `python -m twin_lab.build_workspace`.
 - Keep immutable installations separate; jobs are retained without automatic eviction.
 
+## Unreleased - cache regression automation
+
+- Added a scoped GitHub Actions preservation/integrity regression gate for PRs
+  and feature/main pushes across the existing Python 3.12-3.14 support range.
+- Use locked dependencies, SHA-pinned actions, read-only permissions, skipped
+  LFS downloads, and isolated runner storage; no real geometry generation or uploads.
+- Include lifecycle/comparison tests when those feature files exist.
+- See [coverage, limits, and local checks](docs/cache-ci.md). Hosted results must
+  be checked before treating the matrix as validated.
+- Local validation: 69 tests, selected Ruff checks, and actionlint 1.7.12 passed.
+
 ## Unreleased - durable artifact storage
 
 - Added configurable per-user storage outside the checkout, shared by compatible
