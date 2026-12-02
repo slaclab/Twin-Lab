@@ -201,7 +201,8 @@ validates extracted contents, and atomically installs the missing directory.
 It uses only the local archive, never networking or geometry generation.
 Missing/corrupt archives and mismatched references fail explicitly. An existing
 corrupt installation is not overwritten: preserve and review it separately.
-Selective quarantine/deletion controls are not implemented in this change.
+For intentional selection, pinning, quarantine/undo, and protected removal of a
+recoverable installation, see [cache cleanup](cache-cleanup.md).
 
 Back up both `archives/` and `references/` to retain this restoration path.
 The read-only inventory's `present-unverified` status is not proof of integrity,
@@ -234,6 +235,7 @@ baseline (15,258 payload files) and November revision (15,135 payload files) on
 pinned archive SHA-256 and all files, and cleaned up the temporary installation.
 These results do not certify unpublished bundles or future network availability.
 
-Still separate: persistent/resumable build workspaces, active-use protection,
-intentional selective deletion/quarantine, automated external backup checks,
-and the revision-comparison launcher.
+Still separate: persistent/resumable build workspaces, cleanup of mutable caches
+or recovery archives, automated external backup checks, and the revision-comparison
+launcher. The dependent [cache-cleanup feature](cache-cleanup.md) adds cooperating
+viewer protection and intentional installation cleanup.

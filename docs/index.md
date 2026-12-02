@@ -5,6 +5,8 @@
   storage, supported-runtime matrix, and local validation.
 - [Durable storage](storage.md): preserve installed bundles outside checkouts,
   migrate without deleting originals, and restore from local recovery archives.
+- [Intentional cache cleanup](cache-cleanup.md): pin, inspect, quarantine/undo,
+  and remove only a recoverable durable installation.
 - [Published geometry and local storage](artifact-bundles.md): run verified
   simulation bundles and inspect cache usage without changing stored data.
 - [95835 spectroscopy beamline guide](95835-spectroscopy.md): choose an
