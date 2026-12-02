@@ -1,6 +1,8 @@
 # Documentation
 
 - [Change log](../CHANGELOG.md): chronological workflow updates and PR references.
+- [Two-side comparison](comparison.md): compare exact CAD/bundles or selected
+  software worktrees with offline preflight and independent viewers.
 - [Durable storage](storage.md): preserve installed bundles outside checkouts,
   migrate without deleting originals, and restore from local recovery archives.
 - [Published geometry and local storage](artifact-bundles.md): run verified

@@ -3,6 +3,15 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - two-side revision comparison
+
+- Added `slac-compare` / `python -m twin_lab.comparison` for exact CAD/bundle
+  selections in one software version or explicitly selected software worktrees.
+- Both sides are verified offline before startup; independent ports and logs,
+  sequential readiness checks, and owned-process cleanup avoid replacing servers.
+- See the [comparison guide](docs/comparison.md) for environment preparation,
+  legacy storage limits, and manual side-by-side review.
+
 ## Unreleased - durable artifact storage
 
 - Added configurable per-user storage outside the checkout, shared by compatible
