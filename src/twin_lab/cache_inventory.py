@@ -1,0 +1,339 @@
+"""Read-only inventory of local geometry caches, artifacts, and exports."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from .artifacts import BUNDLE_SCHEMA, MANIFEST_NAME, _identity, _validate_reference
+from .paths import CACHE_ROOT, EXPORT_ROOT, REPOSITORY_ROOT
+
+GROUPS = {
+    "artifacts": "artifact",
+    "stage-cad": "tessellation",
+    "convex-collision": "decomposition",
+    "motion": "motion",
+}
+
+
+@dataclass
+class Usage:
+    file_count: int = 0
+    logical_bytes: int = 0
+    allocated_bytes: int | None = 0
+    symlink_count: int = 0
+
+
+def _record(usage: Usage, facts: os.stat_result, seen: set[tuple[int, int]]) -> None:
+    if stat.S_ISREG(facts.st_mode):
+        usage.file_count += 1
+        usage.logical_bytes += facts.st_size
+    elif stat.S_ISLNK(facts.st_mode):
+        usage.symlink_count += 1
+        usage.logical_bytes += facts.st_size
+    inode = (facts.st_dev, facts.st_ino)
+    if inode not in seen:
+        seen.add(inode)
+        blocks = getattr(facts, "st_blocks", None)
+        if blocks is None:
+            usage.allocated_bytes = None
+        elif usage.allocated_bytes is not None:
+            usage.allocated_bytes += blocks * 512
+
+
+def _measure(path: Path, counters: list[tuple[Usage, set[tuple[int, int]]]]) -> Usage:
+    usage = Usage()
+    local_seen: set[tuple[int, int]] = set()
+    pending = [path]
+    while pending:
+        current = pending.pop()
+        facts = current.lstat()
+        _record(usage, facts, local_seen)
+        for total, seen in counters:
+            _record(total, facts, seen)
+        if stat.S_ISDIR(facts.st_mode):
+            with os.scandir(current) as children:
+                pending.extend(Path(child.path) for child in children)
+    return usage
+
+
+def _read_object(path: Path) -> dict[str, Any]:
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlinked metadata: {path}")
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object: {path}")
+    return value
+
+
+def _references(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
+    references: dict[str, list[dict[str, Any]]] = {}
+    paths = sorted((repo_root / "cad").glob("**/*.artifacts.json"))
+    bindings = sorted((repo_root / "cad" / "revisions").glob("*/bundles/*.json"))
+    for path in [*paths, *bindings]:
+        data = _read_object(path)
+        reference = data.get("reference", data)
+        if not isinstance(reference, dict):
+            raise ValueError(f"Invalid artifact reference: {path}")
+        _validate_reference(reference)
+        references.setdefault(reference["bundle_id"], []).append(reference)
+    return references
+
+
+def _artifact_metadata(
+    path: Path,
+    references: dict[str, list[dict[str, Any]]],
+    *,
+    missing: bool = False,
+) -> dict[str, Any]:
+    known = references.get(path.name, [])
+    cad = next(
+        (reference["cad"] for reference in known if isinstance(reference.get("cad"), dict)),
+        {},
+    )
+    result: dict[str, Any] = {
+        "bundle_id": path.name,
+        "status": "missing" if missing else "present-unverified",
+        "assembly": cad.get("assembly_name") or cad.get("assembly"),
+        "revision_id": cad.get("revision_id"),
+        "source_urls": sorted(
+            {reference["url"] for reference in known if isinstance(reference.get("url"), str)}
+        ),
+        "notes": [],
+    }
+    if missing:
+        return result
+    manifest = path / MANIFEST_NAME
+    if not manifest.exists() and not manifest.is_symlink():
+        result["status"] = "incomplete"
+        result["notes"] = [f"Missing {MANIFEST_NAME}; contents have not been verified."]
+        return result
+    try:
+        data = _read_object(manifest)
+        if data.get("schema") != BUNDLE_SCHEMA or _identity(data) != path.name:
+            raise ValueError("Bundle manifest identity does not match its directory")
+        if any(reference.get("inputs") != data.get("inputs") for reference in known):
+            raise ValueError("Bundle manifest inputs do not match the committed reference")
+        metadata = data.get("metadata", {})
+        embedded = metadata.get("cad", {}) if isinstance(metadata, dict) else {}
+        if isinstance(embedded, dict):
+            result["assembly"] = (
+                embedded.get("assembly_name") or embedded.get("assembly") or result["assembly"]
+            )
+            result["revision_id"] = embedded.get("revision_id") or result["revision_id"]
+    except ValueError as error:
+        result["status"] = "invalid-metadata"
+        result["notes"] = [str(error)]
+    return result
+
+
+def inventory(
+    roots: list[Path],
+    *,
+    repo_root: Path = REPOSITORY_ROOT,
+) -> dict[str, Any]:
+    """Measure selected roots without following links or verifying geometry contents."""
+    selected: list[Path] = []
+    for root in roots:
+        if root.is_symlink():
+            raise ValueError(f"Storage root must not be a symlink: {root}")
+        resolved = root.resolve()
+        if any(
+            resolved == other or resolved in other.parents or other in resolved.parents
+            for other in selected
+        ):
+            raise ValueError(f"Storage roots must not duplicate or overlap: {root}")
+        selected.append(resolved)
+    references = _references(repo_root)
+    total = Usage()
+    seen: set[tuple[int, int]] = set()
+    reports = []
+    for root in selected:
+        entries = []
+        root_usage = Usage()
+        root_seen: set[tuple[int, int]] = set()
+        counters = [(root_usage, root_seen), (total, seen)]
+        try:
+            facts = root.lstat()
+        except FileNotFoundError:
+            reports.append(
+                {
+                    "path": str(root),
+                    "status": "missing",
+                    "usage": asdict(root_usage),
+                    "entries": [],
+                }
+            )
+            continue
+        if not stat.S_ISDIR(facts.st_mode):
+            raise ValueError(f"Storage root must be a directory: {root}")
+        _record(root_usage, facts, root_seen)
+        _record(total, facts, seen)
+        children = sorted(root.iterdir())
+        groups: list[tuple[Path, str, bool]] = []
+        if root.name == "artifacts":
+            kind = "archive" if root.parent.name == "exports" else "artifact"
+            groups.append((root, kind, False))
+        else:
+            for child in children:
+                if child.name in GROUPS and child.is_dir() and not child.is_symlink():
+                    kind = (
+                        "archive"
+                        if root.name == "exports" and child.name == "artifacts"
+                        else GROUPS[child.name]
+                    )
+                    groups.append((child, kind, True))
+                else:
+                    kind = (
+                        "build-workspace"
+                        if child.name.startswith("artifact-build-")
+                        else ("archive" if child.name.endswith(".tar.gz") else "unclassified")
+                    )
+                    entries.append(_entry(child, kind, references, counters))
+            if root.name == "twin_lab" and not any(
+                group[0].name == "artifacts" for group in groups
+            ):
+                artifact_path = root / "artifacts"
+                if not artifact_path.exists() and not artifact_path.is_symlink():
+                    groups.append((artifact_path, "artifact", False))
+        for directory, kind, include_directory in groups:
+            if include_directory:
+                facts = directory.lstat()
+                _record(root_usage, facts, root_seen)
+                _record(total, facts, seen)
+            paths = sorted(directory.iterdir()) if directory.is_dir() else []
+            for child in paths:
+                entries.append(_entry(child, kind, references, counters))
+            if kind == "artifact":
+                present = {child.name for child in paths}
+                for bundle_id in sorted(references.keys() - present):
+                    entries.append(
+                        {
+                            "path": str(directory / bundle_id),
+                            "kind": kind,
+                            "usage": asdict(Usage()),
+                            **_artifact_metadata(directory / bundle_id, references, missing=True),
+                        }
+                    )
+        reports.append(
+            {
+                "path": str(root),
+                "status": "present",
+                "usage": asdict(root_usage),
+                "entries": entries,
+            }
+        )
+    return {"schema": "twin-lab-cache-inventory/v1", "roots": reports, "totals": asdict(total)}
+
+
+def _entry(
+    path: Path,
+    kind: str,
+    references: dict[str, list[dict[str, Any]]],
+    counters: list[tuple[Usage, set[tuple[int, int]]]],
+) -> dict[str, Any]:
+    usage = _measure(path, counters)
+    if kind == "artifact" and path.name.startswith(".install-"):
+        kind = "install-workspace"
+    elif kind == "artifact" and not path.is_dir():
+        kind = "archive" if path.name.endswith(".tar.gz") else "unclassified"
+    metadata = (
+        _artifact_metadata(path, references)
+        if kind == "artifact" and path.is_dir() and not path.is_symlink()
+        else {
+            "status": "symlink-not-followed" if path.is_symlink() else "present-unverified",
+            "bundle_id": None,
+            "assembly": None,
+            "revision_id": None,
+            "source_urls": [],
+            "notes": [],
+        }
+    )
+    return {"path": str(path), "kind": kind, "usage": asdict(usage), **metadata}
+
+
+def _size(value: int | None) -> str:
+    if value is None:
+        return "unavailable"
+    number = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if number < 1024 or unit == "TiB":
+            return f"{number:.1f} {unit}"
+        number /= 1024
+    raise AssertionError("Unreachable size unit")
+
+
+def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("list", "usage"):
+        command = commands.add_parser(name)
+        command.add_argument(
+            "--root",
+            type=Path,
+            action="append",
+            help="Storage root to scan; repeat for multiple roots. Defaults to caches and exports.",
+        )
+        command.add_argument(
+            "--json", action="store_true", help="Print machine-readable byte counts"
+        )
+    args = parser.parse_args()
+    try:
+        report = inventory(args.root if args.root is not None else [CACHE_ROOT, EXPORT_ROOT])
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"Cache inventory: {error}\n")
+    if args.json:
+        if args.command == "usage":
+            for root in report["roots"]:
+                root.pop("entries")
+        print(json.dumps(report, indent=2))
+        return
+    for root in report["roots"]:
+        usage = root["usage"]
+        print(f"\n{root['path']} [{root['status']}]")
+        print(
+            f"  Allocated: {_size(usage['allocated_bytes'])}; "
+            f"logical: {_size(usage['logical_bytes'])}; files: {usage['file_count']}; "
+            f"symlinks not followed: {usage['symlink_count']}"
+        )
+        if args.command == "list":
+            for entry in root["entries"]:
+                print(
+                    f"  {_size(entry['usage']['allocated_bytes']):>12}  "
+                    f"{entry['kind']}  {entry['status']}  {entry['path']}"
+                )
+                print(
+                    f"    Logical: {_size(entry['usage']['logical_bytes'])}; "
+                    f"files: {entry['usage']['file_count']}; "
+                    f"symlinks not followed: {entry['usage']['symlink_count']}"
+                )
+                for label, value in (
+                    ("Assembly", entry["assembly"]),
+                    ("Revision", entry["revision_id"]),
+                    ("Bundle", entry["bundle_id"]),
+                ):
+                    if value:
+                        print(f"    {label}: {value}")
+                for url in entry["source_urls"]:
+                    print(f"    Reference URL (availability not checked): {url}")
+                for note in entry["notes"]:
+                    print(f"    WARNING: {note}")
+    totals = report["totals"]
+    print(
+        f"\nTotal allocated: {_size(totals['allocated_bytes'])}; "
+        f"logical: {_size(totals['logical_bytes'])}; files: {totals['file_count']}"
+    )
+    print(
+        "Read-only report; not a deletion plan. Contents, backup availability and active use "
+        "are not verified. Allocated bytes are not guaranteed reclaimable space."
+    )
+
+
+if __name__ == "__main__":
+    main()

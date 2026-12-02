@@ -1,5 +1,7 @@
 # Documentation
 
+- [Published geometry and local storage](artifact-bundles.md): run verified
+  simulation bundles and inspect cache usage without changing stored data.
 - [95835 spectroscopy beamline guide](95835-spectroscopy.md): choose an
   analyzer reflection, preview a starting pose, and check energy-band coverage.
 - [43841 spectroscopy beamline guide](43841-spectroscopy.md): plan a flat

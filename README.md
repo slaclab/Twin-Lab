@@ -82,6 +82,11 @@ uv run slac-collision "$inventory" --offline --port 7000
 stops with an error rather than silently rebuilding geometry. Keep the downloaded
 bundle available before a meeting; do not delete the local artifact store.
 
+Inspect local storage with `uv run slac-cache list` or get totals with
+`uv run slac-cache usage`. Both are read-only: they do not fetch, rebuild, verify,
+or delete geometry. See [local storage reporting](docs/artifact-bundles.md#inspect-local-storage-without-changing-it)
+for JSON output, alternate storage roots, and the meaning of allocated sizes.
+
 ### Select another saved CAD revision
 
 ```bash
