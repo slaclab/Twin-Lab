@@ -91,6 +91,27 @@ or delete geometry. See [local storage reporting](docs/artifact-bundles.md#inspe
 for JSON output, alternate storage roots, and the meaning of allocated sizes.
 Use [the change log](CHANGELOG.md) to follow workflow updates.
 
+### Access from another device
+
+The durable store belongs to the local OS user; GitHub login does not synchronize
+it. Published bundles are downloadable on any supported device with access to
+their source and the matching repository revision:
+
+```bash
+uv run slac-cache availability
+uv run slac-cache fetch BUNDLE_ID
+uv run slac-cache check-remote BUNDLE_ID
+```
+
+`availability` distinguishes remote references from local-only data without
+networking. `fetch` prepares an exact published bundle for this device.
+`check-remote` independently downloads and verifies all files in a temporary
+store, so a local cache cannot mask a broken release link; it does not retain an
+offline installation. Run the offline preflight above before relying on a device.
+Experiments and recovery archives remain local. See
+[cross-device readiness](docs/storage.md#cross-device-access-and-readiness) and the
+[author/recipient publication checklists](docs/artifact-bundles.md#publish-to-github-releases).
+
 ### Select another saved CAD revision
 
 ```bash

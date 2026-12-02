@@ -306,20 +306,95 @@ commands instead.
 
 ## Publish to GitHub Releases
 
-Create an appropriate release in the repository that will own the artifacts,
-using GitHub or `gh release create`. Then upload to that existing release:
+Publishing means uploading an **immutable, reviewed geometry bundle** and sharing
+its matching repository reference. It does not upload your entire cache folder,
+unfinished decompositions, local recovery store, or arbitrary experimental files.
+Unpublished experiments may remain local; label them as such.
+
+### Author checklist
+
+1. Work on a feature branch with the correct reviewed inventory. Confirm that the
+   CAD and bundled data are approved for the destination's visibility. A public
+   GitHub release makes the archive's STEP and review data public. Do not upload
+   restricted data, credentials, or unrelated files.
+2. Capture an already validated working package, or explicitly build missing
+   geometry. Choose a **new archive filename**, never overwrite an earlier one:
+
+   ```bash
+   inventory=cad/DSG-000040389/reviews/43841-stage-stack.inventory.yaml
+   archive=exports/artifacts/43841-reviewed-YYYYMMDD.tar.gz
+   uv run slac-artifacts capture "$inventory" --archive "$archive"
+   ```
+
+   Replace `YYYYMMDD` with a unique revision/date label. Capture avoids meshing
+   and decomposition but rejects stale packages. If no validated package exists,
+   use `slac-artifacts build "$inventory" --archive "$archive" --workers 2`
+   **instead**; that intentionally performs expensive generation. Use
+   `--accept-legacy` only under the earlier legacy-cache guidance. Capture/build
+   writes a local sidecar and catalog binding; this is not publication.
+3. Authenticate the GitHub CLI with write access and choose an approved existing
+   release, or create one using GitHub/`gh release create`. Check access with
+   `gh auth status`. Keep the release tag and asset name stable; do not use
+   `--clobber`. Upload to the existing release:
+
+   ```bash
+   uv run slac-artifacts publish "$inventory" \
+     --archive "$archive" --repo OWNER/REPOSITORY --tag RELEASE_TAG
+   ```
+
+   Replace `OWNER/REPOSITORY` and `RELEASE_TAG` with the destination and existing
+   release tag. If capture/build used `--reference PATH`, pass that same argument
+   here. Publication checks inputs and the archive checksum, uploads without
+   replacing an asset, then updates the reference to its HTTPS URL and registers
+   the matching catalog binding. Upload failure leaves the reference unchanged.
+   A later registration failure may leave an uploaded asset: inspect the error
+   and repository state rather than re-uploading or deleting it blindly.
+4. Discover the exact ID, check the actual remote contents, and verify your
+   installation offline:
+
+   ```bash
+   uv run slac-cache availability
+   uv run slac-cache check-remote BUNDLE_ID
+   uv run slac-artifacts verify "$inventory"
+   ```
+
+   Replace `BUNDLE_ID` with the exact new bundle ID. `check-remote` uses a fresh
+   temporary store, not your cached installation. With a custom reference,
+   ensure its publication reference is in the reviewed sidecar/catalog before
+   checking, and pass `--reference PATH` to `slac-artifacts verify`.
+5. Review `git diff` and commit the updated sidecar, corresponding catalog
+   binding/revision metadata, STEP via Git LFS, and matching CAD review. Do not
+   commit archives or cache directories. If a reference was kept under ignored
+   local storage, place the approved publication reference in the normal
+   reviewed sidecar before sharing it. Submit the branch through a pull request.
+   Tell recipients the framework branch/tag/commit, CAD revision ID, and exact
+   bundle ID. An asset URL alone does not supply catalog metadata to their clone.
+6. Before calling the review ready, have a recipient or an empty-store check
+   fetch it using the shared reference. Keep the release asset and a verified
+   independent backup for as long as any supported revision uses it.
+
+### Recipient checklist
+
+Clone/update to the shared branch/tag and install its locked dependencies
+([quick start](../README.md#collision-viewer-quick-start-published-geometry)).
+For public published bundles, no GitHub login or manual file copying is required:
 
 ```bash
-uv run slac-artifacts publish "$inventory" \
-  --archive exports/artifacts/43841-baseline.tar.gz \
-  --repo OWNER/REPOSITORY --tag geometry-baseline
+uv run slac-cache availability
+uv run slac-cache fetch BUNDLE_ID
+uv run slac-cad-catalog verify REVISION_ID --bundle BUNDLE_ID --offline
+uv run slac-collision --revision REVISION_ID --bundle BUNDLE_ID --offline --port 7000
 ```
 
-Publishing requires an authenticated GitHub CLI with write access. It checks the
-archive against the reference, uploads without `--clobber`, then atomically
-updates the reference to the HTTPS release-asset URL. Failed uploads leave the
-reference unchanged. Commit the updated sidecar with the matching review after
-publishing, and retain the release asset for as long as any revision uses it.
+Choose the exact IDs supplied by the author. Ordinary online viewer startup also
+fetches a missing published bundle automatically. The explicit preparation path
+checks access before a meeting. If the source is `local-only` or `unknown`, ask
+the author to publish it; signing into the same GitHub account does not copy
+another workstation's local files. Do not regenerate geometry as a workaround.
+See [cross-device readiness](storage.md#cross-device-access-and-readiness)
+for report labels, live checks, and retained-archive behavior.
+
+### Private assets and other stores
 
 The downloader supports public HTTPS assets and local file URLs. Private release
 assets need a separate authenticated download, for example `gh release download`;

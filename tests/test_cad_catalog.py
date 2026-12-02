@@ -64,9 +64,17 @@ def test_catalog_binds_step_to_bundle_and_launches_without_original_review(tmp_p
         inventory, selected, root=root, assembly="assembly", store=tmp_path / "store",
     )
     assert record["status"] == "cached"
+    assert record["bundles"][0]["remote_status"] == "local-only"
     assert record["uploaded_at"] is None
     assert record["timestamp_basis"] == "registered_existing"
     assert record["bundles"][0]["reference"]["cad"]["revision_id"] == record["revision_id"]
+    binding_path = root / record["bundles"][0]["catalog_path"]
+    binding = json.loads(binding_path.read_text())
+    binding["reference"]["url"] = "https://example.com/published.tar.gz"
+    binding_path.write_text(json.dumps(binding))
+    assert read_revision(record["revision_id"], root=root)["bundles"][0]["remote_status"] == (
+        "remote-reference-unchecked"
+    )
     shutil.rmtree(root / "author")
     installed = resolve_revision_runtime(
         record["revision_id"], root=root, store=tmp_path / "store", offline=True,

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .artifacts import file_sha256
+from .artifacts import file_sha256, reference_access
 from .paths import CACHE_ROOT, REPOSITORY_ROOT, resolve_repo_path
 from .storage import resolve_bundle
 
@@ -131,6 +131,7 @@ def read_revision(revision: str, *, root: Path = REPOSITORY_ROOT) -> dict[str, A
                     "Catalog simulation does not match its STEP/catalog/cache identity"
                 )
         binding["catalog_path"] = path.relative_to(root).as_posix()
+        binding["remote_status"] = reference_access(reference)
         bundles.append(binding)
     return {
         **record, "selector": f"{revision.rsplit('-', 1)[0]}-{record['step']['sha256'][:12]}",
@@ -328,6 +329,8 @@ def main() -> None:
                         f"{record.get('ingested_at', 'unknown')} | {record['status']} | "
                         f"{len(record['bundles'])} bundle(s)"
                     )
+                    for binding in record["bundles"]:
+                        print(f"  {binding['bundle_id']} | {binding['remote_status']}")
     except (OSError, ValueError, KeyError) as error:
         parser.exit(2, f"CAD catalog: {error}\n")
 

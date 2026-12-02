@@ -6,6 +6,7 @@ import errno
 import gzip
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import shutil
@@ -43,6 +44,26 @@ def _validate_reference(reference: dict[str, Any]) -> None:
             character not in "0123456789abcdef" for character in value
         ):
             raise ValueError(f"Invalid artifact {key}")
+
+
+def reference_access(reference: dict[str, Any]) -> str:
+    """Describe a configured source without claiming that it is reachable."""
+    url = reference.get("url")
+    if not isinstance(url, str):
+        return "unknown"
+    parsed = urlparse(url)
+    if parsed.scheme == "file":
+        return "local-only"
+    if parsed.scheme != "https" or not parsed.hostname:
+        return "unknown"
+    host = parsed.hostname.rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return "local-only"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "remote-reference-unchecked"
+    return "local-only" if address.is_loopback else "remote-reference-unchecked"
 
 
 def _safe_name(name: str) -> bool:
