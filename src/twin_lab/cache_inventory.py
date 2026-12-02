@@ -28,6 +28,7 @@ GROUPS = {
     "quarantine": "quarantine",
     "stage-cad": "tessellation",
     "convex-collision": "decomposition",
+    "build-jobs": "build-workspace",
     "motion": "motion",
 }
 

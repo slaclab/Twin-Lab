@@ -53,6 +53,8 @@ renames the verified-manifest installation to `quarantine/<bundle-id>/`, preserv
 payload bytes and permissions. It does **not free their storage**. Inventory
 reports quarantined bundles separately. Normal artifact lookup no longer selects
 that directory, so explicitly undo before an offline session.
+Persistent `build-jobs/` directories, when present, are also reported individually
+as build workspaces, but are not eligible for these installation cleanup commands.
 
 Undo moves it back and refuses to overwrite another installation. Online
 fetch/restore may have recreated that installation in the meantime; inspect both
