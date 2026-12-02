@@ -371,6 +371,7 @@ window.addEventListener("load", function () {
   }
 
   // One badge per attribute, in the order they are worth glancing at.
+  var versionBadge = badge("twinlab-version-display");
   var modeBadge = badge("twinlab-mode");
   var statusBadge = badge("twinlab-status");
   var fpsBadge = badge("twinlab-fps");
@@ -424,6 +425,10 @@ window.addEventListener("load", function () {
     return object ? MODES[object.renderOrder] || null : null;
   }
 
+  function meshVersion() {
+    return window.TWINLAB_MESH_VERSION || null;
+  }
+
   var since = performance.now();
   setInterval(function () {
     var now = performance.now();
@@ -432,7 +437,8 @@ window.addEventListener("load", function () {
     frames = 0;
     since = now;
 
-        show(modeBadge, viewerMode());
+    show(versionBadge, meshVersion());
+    show(modeBadge, viewerMode());
     var status = viewerStatus();
         show(statusBadge, status, status === "playback complete" ? "twinlab-complete" : "");
 
@@ -887,6 +893,24 @@ def set_playback_time(meshcat, epoch_s: float) -> None:
     """
 
     meshcat.SetProperty(TIME_PATH, "renderOrder", epoch_s)
+
+
+def set_mesh_version(meshcat, version: str) -> None:
+    """Display the mesh/catalog bundle version in the readout (see ``FPS_JS``).
+
+    Executes JavaScript to set a global variable that the FPS_JS readout displays.
+    """
+
+    # Escape the version string for safe JavaScript injection
+    escaped_version = json.dumps(version)
+    js_code = f"window.TWINLAB_MESH_VERSION = {escaped_version};"
+    
+    try:
+        meshcat.JsExecute(js_code)
+    except (AttributeError, RuntimeError):
+        # If JsExecute is not available, the version won't be displayed
+        # This is a graceful degradation
+        pass
 
 
 def announce_viewer(label: str, meshcat, *, open_browser: bool = True) -> None:

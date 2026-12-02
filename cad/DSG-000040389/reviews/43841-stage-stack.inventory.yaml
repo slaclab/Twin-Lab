@@ -26,6 +26,7 @@ static_geometry:
   - {ref: P2032, name: 8020 base support, cad_id: DSG-000105928}
   - {ref: P2033, name: Breadboard, cad_id: Thorlabs_MB1836}
   - {ref: A234, name: 8020 support frame, cad_id: DSG-000110674}
+  - {ref: A203, name: Detector assembly, cad_id: DSG-000046948}
 
 # Semantic colors are assembly-review data: catalog stages are colored by model,
 # while attached geometry is split into separately colored rigid meshes.

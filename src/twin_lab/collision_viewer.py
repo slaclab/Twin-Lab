@@ -172,6 +172,7 @@ def run_collision_viewer(
     beam_manifest: str | Path | None = None,
     fps: float = 30.0,
     port: int | None = None,
+    mesh_version: str | None = None,
 ) -> None:
     """Drive the compiled assembly from sliders and report clearance at every pose."""
 
@@ -181,6 +182,7 @@ def run_collision_viewer(
         announce_viewer,
         patch_meshcat_page,
         print_view_help,
+        set_mesh_version,
         viewer_params,
     )
     from .scene import load_scene
@@ -196,6 +198,8 @@ def run_collision_viewer(
     meshcat = Meshcat(viewer_params(port=port))
 
     announce_viewer("Collision viewer", meshcat)
+    if mesh_version is not None:
+        set_mesh_version(meshcat, mesh_version)
     print(f"Model: {sdf_path}")
     print("Loading collision geometry into Drake; the viewer stays blank until this finishes.")
     load_start = time.monotonic()
@@ -989,6 +993,7 @@ def main() -> None:
             beam_cache_dir=root / "tessellations",
             beam_manifest=root / "review" / "manifest.json",
             fps=args.fps, port=args.port,
+            mesh_version=root.name,
         )
     except (OSError, ValueError) as error:
         parser.exit(2, f"Collision viewer: {error}\n")
