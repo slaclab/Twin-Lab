@@ -26,6 +26,7 @@ from .paths import (
     REPOSITORY_ROOT,
     resolve_repo_path,
     review_artifact_stem,
+    storage_root,
 )
 from .storage import resolve_bundle
 
@@ -358,7 +359,8 @@ def build_bundle(
     step = resolve_repo_path(data["source_step"], relative_to=inventory.parent)
     if _lfs_oid(step) is not None:
         raise ValueError("An explicit CAD build needs the STEP contents; run git lfs pull first")
-    if archive.resolve().is_relative_to((CACHE_ROOT / "build-jobs").resolve()):
+    jobs = storage_root() / "build-jobs"
+    if archive.resolve().is_relative_to(jobs.resolve()):
         raise ValueError("Bundle archive must be outside build workspaces")
     effective_workers = workers
     if collision_mode == "convex" and not workers:
@@ -400,7 +402,7 @@ def build_bundle(
         }
 
     before = identity()
-    with build_job(CACHE_ROOT / "build-jobs", before, identity) as job:
+    with build_job(jobs, before, identity) as job:
         scratch = job / "work"
         scratch.mkdir(exist_ok=True)
         stage = scratch / "stage-cad"

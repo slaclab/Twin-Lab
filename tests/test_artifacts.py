@@ -10,6 +10,18 @@ import yaml
 from twin_lab.artifacts import create_bundle, file_sha256, install_bundle
 
 
+@pytest.fixture
+def build_storage(tmp_path, monkeypatch):
+    from twin_lab import paths
+
+    # Treat a separate fixture directory as the checkout so the configured store
+    # remains outside it even when pytest's base directory is inside this checkout.
+    monkeypatch.setattr(paths, "REPOSITORY_ROOT", tmp_path / "checkout")
+    root = tmp_path / "durable"
+    monkeypatch.setenv("TWIN_LAB_STORAGE_ROOT", str(root))
+    return root
+
+
 def _runtime_source(root):
     from twin_lab.collision_artifacts import inventory_inputs
 
@@ -354,7 +366,9 @@ def test_published_review_accepts_matching_git_lfs_pointer_without_step_download
     assert (root / "package" / "model.sdf").is_file()
 
 
-def test_failed_explicit_build_keeps_installed_bundles_and_references(tmp_path, monkeypatch):
+def test_failed_explicit_build_keeps_installed_bundles_and_references(
+    tmp_path, monkeypatch, build_storage,
+):
     from twin_lab import collision_artifacts, stage_cad_viewer
 
     inventory, package, scene, decomposition = _runtime_source(tmp_path / "author")
@@ -371,7 +385,7 @@ def test_failed_explicit_build_keeps_installed_bundles_and_references(tmp_path, 
     def failed_build(inventory, *, rebuild, cache_root):
         assert rebuild is True
         assert cache_root != store.parent
-        assert cache_root.is_relative_to(store.parent / "build-jobs")
+        assert cache_root.is_relative_to(build_storage / "build-jobs")
         raise RuntimeError("simulated tessellation failure")
 
     monkeypatch.setattr(stage_cad_viewer, "prepare_stage_cad", failed_build)
@@ -398,7 +412,9 @@ def test_touching_review_files_does_not_invalidate_saved_geometry(tmp_path):
     assert resolve_runtime(inventory, reference=selected, store=tmp_path / "installed").is_dir()
 
 
-def test_explicit_build_compiles_portable_sdf_in_isolated_workspace(tmp_path, monkeypatch):
+def test_explicit_build_compiles_portable_sdf_in_isolated_workspace(
+    tmp_path, monkeypatch, build_storage,
+):
     from twin_lab import collision_artifacts, sdf_compiler, stage_cad_viewer
 
     inventory, _, _, _ = _runtime_source(tmp_path / "author")
@@ -408,7 +424,7 @@ def test_explicit_build_compiles_portable_sdf_in_isolated_workspace(tmp_path, mo
     def prepare(selected, *, rebuild, cache_root):
         assert selected == inventory
         assert rebuild is True
-        assert cache_root.is_relative_to(work)
+        assert cache_root.is_relative_to(build_storage / "build-jobs")
         directory = cache_root / "stage-cad" / "test"
         directory.mkdir(parents=True, exist_ok=True)
         mesh = directory / "part.obj"
@@ -430,14 +446,15 @@ def test_explicit_build_compiles_portable_sdf_in_isolated_workspace(tmp_path, mo
     reference = collision_artifacts.build_bundle(
         inventory, tmp_path / "built.tar.gz", collision_mode="hull",
     )
-    assert len(list((work / "build-jobs").iterdir())) == 1
+    assert len(list((build_storage / "build-jobs").iterdir())) == 1
+    assert not work.exists()
     installed = install_bundle(reference, tmp_path / "installed")
     collision_artifacts.validate_runtime(installed)
     assert len(list((installed / "package").glob("*.sdf"))) == 2
     assert reference["inputs"]["collision_mode"] == "hull"
 
 
-def test_build_resumes_completed_tessellation_and_coacd_part(tmp_path, monkeypatch):
+def test_build_resumes_completed_tessellation_and_coacd_part(tmp_path, monkeypatch, build_storage):
     import coacd
     import numpy as np
 
@@ -445,8 +462,7 @@ def test_build_resumes_completed_tessellation_and_coacd_part(tmp_path, monkeypat
     from twin_lab.build_workspace import list_jobs
 
     inventory, _, _, _ = _runtime_source(tmp_path / "author")
-    cache = tmp_path / "cache"
-    monkeypatch.setattr(collision_artifacts, "CACHE_ROOT", cache)
+    cache = build_storage
     calls = {"stage": 0, "coacd": 0, "compile": 0}
 
     def prepare(selected, *, rebuild, cache_root):
@@ -484,6 +500,10 @@ def test_build_resumes_completed_tessellation_and_coacd_part(tmp_path, monkeypat
     with pytest.raises(RuntimeError, match="injected"):
         collision_artifacts.build_bundle(inventory, tmp_path / "bundle.tar.gz")
     assert list_jobs(cache / "build-jobs")[0]["status"] == "failed"
+    author = inventory.parent.parent
+    shutil.rmtree(author)
+    restored_inventory, _, _, _ = _runtime_source(author)
+    assert restored_inventory == inventory
     assert collision_artifacts.build_bundle(inventory, tmp_path / "bundle.tar.gz") == {"ok": True}
     assert calls == {"stage": 1, "coacd": 1, "compile": 2}
     assert list_jobs(cache / "build-jobs")[0]["status"] == "completed"
@@ -493,11 +513,10 @@ def test_build_resumes_completed_tessellation_and_coacd_part(tmp_path, monkeypat
     assert calls == {"stage": 2, "coacd": 1, "compile": 3}
 
 
-def test_incomplete_tessellation_is_restarted(tmp_path, monkeypatch):
+def test_incomplete_tessellation_is_restarted(tmp_path, monkeypatch, build_storage):
     from twin_lab import collision_artifacts, sdf_compiler, stage_cad_viewer
 
     inventory, _, _, _ = _runtime_source(tmp_path / "author")
-    monkeypatch.setattr(collision_artifacts, "CACHE_ROOT", tmp_path / "cache")
     calls = []
 
     def prepare(selected, *, rebuild, cache_root):
@@ -521,13 +540,14 @@ def test_incomplete_tessellation_is_restarted(tmp_path, monkeypatch):
     assert calls == [False, True]
 
 
-def test_build_identity_changes_with_inputs_settings_and_generators(tmp_path, monkeypatch):
+def test_build_identity_changes_with_inputs_settings_and_generators(
+    tmp_path, monkeypatch, build_storage,
+):
     from twin_lab import collision_artifacts, stage_cad_viewer
     from twin_lab.build_workspace import list_jobs
 
     inventory, _, _, _ = _runtime_source(tmp_path / "author")
-    cache = tmp_path / "cache"
-    monkeypatch.setattr(collision_artifacts, "CACHE_ROOT", cache)
+    cache = build_storage
     generator = {"version": "one"}
     monkeypatch.setattr(collision_artifacts, "_generator_versions", lambda: dict(generator))
 
@@ -549,14 +569,13 @@ def test_build_identity_changes_with_inputs_settings_and_generators(tmp_path, mo
     assert len(list_jobs(cache / "build-jobs")) == 5
 
 
-def test_build_taints_job_if_inputs_change_during_failure(tmp_path, monkeypatch):
+def test_build_taints_job_if_inputs_change_during_failure(tmp_path, monkeypatch, build_storage):
     from twin_lab import collision_artifacts, stage_cad_viewer
     from twin_lab.build_workspace import list_jobs
 
     inventory, _, _, _ = _runtime_source(tmp_path / "author")
     original = inventory.read_text()
-    cache = tmp_path / "cache"
-    monkeypatch.setattr(collision_artifacts, "CACHE_ROOT", cache)
+    cache = build_storage
 
     def change_then_fail(*args, **kwargs):
         inventory.write_text(original + "\n# changed during build\n")
@@ -571,14 +590,17 @@ def test_build_taints_job_if_inputs_change_during_failure(tmp_path, monkeypatch)
         collision_artifacts.build_bundle(inventory, tmp_path / "bundle")
 
 
-def test_job_lock_and_unclean_interruption_require_confirmed_recovery(tmp_path):
+def test_job_lock_and_unclean_interruption_require_confirmed_recovery(
+    build_storage, monkeypatch, capsys,
+):
     import os
     import subprocess
     import sys
 
+    from twin_lab import build_workspace
     from twin_lab.build_workspace import build_job, job_id, list_jobs, recover
 
-    root = tmp_path / "jobs"
+    root = build_storage / "build-jobs"
     identity = {"fixture": "one"}
     code = (
         "import sys,time; from pathlib import Path; "
@@ -609,10 +631,91 @@ def test_job_lock_and_unclean_interruption_require_confirmed_recovery(tmp_path):
     with pytest.raises(RuntimeError, match="interrupted"):
         with build_job(root, identity, lambda: identity):
             pass
-    recover(root / job_id(identity))
+    monkeypatch.setattr(sys, "argv", ["build_workspace", "list"])
+    build_workspace.main()
+    assert json.loads(capsys.readouterr().out)[0]["status"] == "interrupted"
+    monkeypatch.setattr(sys, "argv", ["build_workspace", "recover", job_id(identity)])
+    with pytest.raises(SystemExit):
+        build_workspace.main()
+    monkeypatch.setattr(
+        sys, "argv", ["build_workspace", "recover", job_id(identity), "--confirm-stopped"],
+    )
+    build_workspace.main()
     with build_job(root, identity, lambda: identity):
         pass
     assert list_jobs(root)[0]["status"] == "completed"
+
+
+def test_build_and_job_cli_follow_storage_changes_without_touching_old_jobs(
+    tmp_path, monkeypatch, build_storage, capsys,
+):
+    import sys
+
+    from twin_lab import build_workspace, collision_artifacts, stage_cad_viewer
+
+    inventory, _, _, _ = _runtime_source(tmp_path / "checkout-a")
+    other_inventory, _, _, _ = _runtime_source(tmp_path / "checkout-b")
+    old_root = tmp_path / "old-cache"
+    old_job = old_root / "build-jobs" / "old" / "sentinel"
+    old_job.parent.mkdir(parents=True)
+    old_job.write_text("unchanged")
+    monkeypatch.setattr(collision_artifacts, "CACHE_ROOT", old_root)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(stage_cad_viewer, "prepare_stage_cad", fail)
+    for selected in (inventory, inventory, other_inventory):
+        with pytest.raises(RuntimeError, match="stop"):
+            collision_artifacts.build_bundle(selected, tmp_path / "archive", workers=1)
+    jobs = build_workspace.list_jobs(build_storage / "build-jobs")
+    assert len(jobs) == 2  # Identical input bytes in another checkout are a different job.
+    assert old_job.read_text() == "unchanged"
+    monkeypatch.setattr(sys, "argv", ["build_workspace", "list"])
+    capsys.readouterr()
+    build_workspace.main()
+    assert len(json.loads(capsys.readouterr().out)) == 2
+
+    second_store = tmp_path / "other-durable"
+    monkeypatch.setenv("TWIN_LAB_STORAGE_ROOT", str(second_store))
+    build_workspace.main()
+    assert json.loads(capsys.readouterr().out) == []
+    with pytest.raises(RuntimeError, match="stop"):
+        collision_artifacts.build_bundle(inventory, tmp_path / "archive", workers=1)
+    assert len(build_workspace.list_jobs(second_store / "build-jobs")) == 1
+    assert len(build_workspace.list_jobs(build_storage / "build-jobs")) == 2
+    assert old_job.read_text() == "unchanged"
+    with pytest.raises(ValueError, match="outside build workspaces"):
+        collision_artifacts.build_bundle(inventory, second_store / "build-jobs" / "archive")
+
+
+@pytest.mark.parametrize("use_xdg", [False, True])
+def test_job_cli_uses_default_storage_location(
+    tmp_path, monkeypatch, build_storage, capsys, use_xdg,
+):
+    import sys
+
+    from twin_lab import build_workspace
+
+    monkeypatch.delenv("TWIN_LAB_STORAGE_ROOT")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    if use_xdg:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        root = tmp_path / "data" / "twin-lab"
+    else:
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+        root = tmp_path / "home" / ".local" / "share" / "twin-lab"
+    identity = {"fixture": "default"}
+    with build_workspace.build_job(root / "build-jobs", identity, lambda: identity):
+        pass
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["build_workspace", "list"])
+    build_workspace.main()
+    jobs = json.loads(capsys.readouterr().out)
+    assert len(jobs) == 1
+    assert jobs[0]["path"] == str(root / "build-jobs" / build_workspace.job_id(identity))
+    assert jobs[0]["status"] == "completed"
+    assert not build_storage.exists()
 
 
 def test_bundle_preserves_stage_catalog_and_assembly_links_across_checkouts(tmp_path):

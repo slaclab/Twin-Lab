@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .paths import CACHE_ROOT
+from .paths import storage_root
 
 SCHEMA = "twin-lab-build-job/v1"
 
@@ -144,8 +144,8 @@ def main() -> None:
     reset.add_argument("job", help="Full job ID shown by list")
     reset.add_argument("--confirm-stopped", action="store_true")
     args = parser.parse_args()
-    root = CACHE_ROOT / "build-jobs"
     try:
+        root = storage_root() / "build-jobs"
         if args.command == "list":
             print(json.dumps(list_jobs(root), indent=2, sort_keys=True))
         else:

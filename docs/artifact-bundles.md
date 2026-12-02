@@ -287,13 +287,28 @@ uv run slac-artifacts build "$inventory" \
   --workers 2
 ```
 
-This command uses a persistent job under
-`.cache/twin_lab/build-jobs/<full-job-id>/` in this checkout, separate from
-installed bundles and older authoring caches. The job ID includes input file
+This command uses a persistent, local-only job under
+`<storage-root>/build-jobs/<full-job-id>/`, separate from installed bundles and
+checkout-local authoring caches. By default the storage root is
+`~/.local/share/twin-lab`, or `$XDG_DATA_HOME/twin-lab` when `XDG_DATA_HOME` is
+set. `TWIN_LAB_STORAGE_ROOT` overrides it with an absolute path outside the
+checkout. Builds and job commands read this configuration at invocation time;
+use the same root for listing, recovery, and retry. Jobs are not published,
+synchronized to other devices, or included in artifact recovery archives.
+
+Existing `.cache/twin_lab/build-jobs/` jobs from earlier versions are left
+untouched: new builds and the job CLI neither migrate nor list them. There is
+no supported automatic recovery or migration of those older jobs.
+
+The job ID includes input file
 contents and resolved paths, collision mode, requested and effective workers,
-available CPUs, CAD metadata, Python,
-platform, package versions and the Python generator sources. The inventory
+available CPUs, CAD metadata, Python, platform, package versions and the Python
+generator sources. The inventory
 includes decomposition settings. Changing any of these selects a different job.
+In particular, moving or recreating a checkout at a different path selects a new
+job, even with identical inputs. Keep the original checkout path and generator
+environment to resume; external storage survives cleanup but does not make jobs
+portable across paths or code changes.
 Automatic worker selection may change with available memory; specify `--workers`
 consistently when retrying to avoid creating a different job.
 The archive path is not part of the job identity and must be outside the jobs

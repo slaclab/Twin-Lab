@@ -901,6 +901,7 @@ uv run slac-artifacts build cad/DSG-000040389/reviews/43841-stage-stack.inventor
 
 An ordinary failure or Ctrl-C preserves completed tessellation and validated
 sub-part markers in a persistent build job; retry the same command to resume.
+Jobs use the configured external storage root, not the checkout's authoring cache.
 After a hard kill, confirm all old workers have exited and explicitly recover
 the job before retrying. Partial tessellation restarts. See
 [build job status and recovery](docs/artifact-bundles.md#revise-cad-intentionally)

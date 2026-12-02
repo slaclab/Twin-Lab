@@ -7,6 +7,8 @@ Entries do not replace the commit history or PR validation records.
 
 - Keep isolated build jobs keyed by reviewed inputs, settings, and generator identity;
   reuse completed tessellation and validated CoACD part checkpoints on retry.
+- Store new local-only jobs under the configured external storage root; preserve
+  older checkout-local jobs without migrating or deleting them.
 - Refuse concurrent builds of the same job and require explicit recovery after an
   unclean interruption; list local job status with `python -m twin_lab.build_workspace`.
 - Keep immutable installations separate; jobs are retained without automatic eviction.
