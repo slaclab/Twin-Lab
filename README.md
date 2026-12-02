@@ -133,6 +133,8 @@ Use a branch or tag containing the chosen revision's catalog metadata. A revisio
 with multiple bundles requires `--bundle`; the viewer does not guess which one
 you intended. Separate worktrees and ports let old and new revisions run side by
 side, subject to available RAM. Each full model uses several GiB of memory.
+For guided offline preflight and supervised side-by-side startup, see
+[two-side comparison](docs/comparison.md).
 
 **Running a published model and ingesting new CAD are different workflows.**
 Only an explicit `slac-artifacts build` generates new tessellations and hulls.

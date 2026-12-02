@@ -1,6 +1,8 @@
 # Documentation
 
 - [Change log](../CHANGELOG.md): chronological workflow updates and PR references.
+- [Two-side comparison](comparison.md): compare exact CAD/bundles or selected
+  software worktrees with offline preflight and independent viewers.
 - [Cache regression automation](cache-ci.md): scoped CI coverage, isolated fixture
   storage, supported-runtime matrix, and local validation.
 - [Durable storage](storage.md): preserve installed bundles outside checkouts,
