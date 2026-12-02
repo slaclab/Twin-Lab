@@ -1,0 +1,157 @@
+# Durable geometry storage
+
+## Scope and rollout
+
+The durable store protects **installed, validated artifact bundles** from checkout
+cleanup and lets compatible worktrees reuse the same geometry bytes. It does not
+move working tessellations, unfinished builds, or arbitrary exports. Those still
+need intentional preservation; persistent/resumable build jobs are a separate
+follow-up. No assembly-specific 95835 behavior is changed.
+
+Use [the change log](../CHANGELOG.md) for the chronology and
+[artifact bundles](artifact-bundles.md) for authoring and publication.
+
+## Location and contents
+
+On Linux/WSL, the default is `${XDG_DATA_HOME}/twin-lab` when `XDG_DATA_HOME` is
+set, otherwise `~/.local/share/twin-lab`. Override it for another local disk:
+
+```bash
+export TWIN_LAB_STORAGE_ROOT=/absolute/path/on/persistent-disk/twin-lab
+```
+
+Paths must be absolute and separate from the repository: neither inside the
+checkout nor a parent containing it. Merely importing the code or running the
+inventory does not create storage directories.
+
+```text
+twin-lab/
+  artifacts/<bundle-id>/       verified, read-only installed files
+  archives/<archive-sha>.tar.gz verified, read-only recovery archives
+  references/<bundle-id>.json  local references pointing to retained archives
+```
+
+Bundle IDs identify contents, not branches. Archive SHA-256 identifies the exact
+compressed archive. Recovery references stay local; they do not replace committed
+publication references or CAD catalog bindings. Two compatible code worktrees
+using this root can load the same installed bundle. Historical worktrees running
+older code continue using their original stores; this does not retrofit them.
+
+The configured location must be on storage you intend to keep. A second copy on
+the **same filesystem is not a disaster backup**. Keep published archives and/or
+an independently stored, verified backup available to survive disk or WSL
+filesystem loss. Read-only permissions discourage edits, not every external
+deletion command.
+
+The archive store must support hard links for atomic, non-clobbering publication
+(normal Linux filesystems do). These links are only between staged archive files
+inside the store, never to the original geometry.
+
+## Preserve an existing installed bundle
+
+Inspect before migrating:
+
+```bash
+uv run slac-cache list
+uv run slac-cache usage
+```
+
+These commands now include durable storage, checkout-local caches, and exports.
+Missing roots are reported without being created. See
+[storage accounting](artifact-bundles.md#inspect-local-storage-without-changing-it)
+for JSON output and allocation caveats.
+
+Choose an exact 64-character bundle ID:
+
+```bash
+uv run slac-cache migrate BUNDLE_ID
+```
+
+The default source is this checkout's `.cache/twin_lab/artifacts`. To preserve a
+bundle installed in another worktree:
+
+```bash
+uv run slac-cache migrate BUNDLE_ID \
+  --source ../Twin-Lab-review-new/.cache/twin_lab/artifacts
+```
+
+Migration:
+
+1. Verifies the source manifest identity and every source file.
+2. Recreates a reproducible archive without editing the source.
+3. Validates the archive contents and atomically installs an independent copy.
+4. Retains the checksum-identified recovery archive without clobbering an existing one.
+5. Verifies source and destination and records a local recovery reference.
+
+The original directory, bytes, permissions, and modification times are preserved.
+The destination is **not hard-linked to the original geometry**. Network access,
+STEP ingestion, tessellation, and CoACD are not involved.
+
+Allow space for the additional installation, compressed archive, and temporary
+staging. Migration does not reclaim space: both copies remain. Repeating migration
+verifies/reuses existing destinations; it may recompress the source. Corruption,
+permission errors, and storage failures stop explicitly instead of replacing
+existing data. Completed immutable artifacts may remain after a later step fails;
+the source remains untouched.
+
+## Loading and compatibility
+
+New published-model downloads install into the durable store and retain their
+verified compressed archive. If the installation is missing during online
+startup, an already retained archive can be reused rather than downloaded again.
+
+When only a legacy checkout-local installation exists, startup verifies and uses
+it with an explicit migration message. It does **not** automatically move or copy
+it, including when invoked through `slac-artifacts fetch`. Run `slac-cache migrate`
+to preserve that installation durably.
+
+An existing corrupt durable installation fails closed; startup does not silently
+fall back to another copy or repair it. Explicit `store=` API arguments retain
+their original exact-store behavior and do not acquire a legacy fallback.
+
+`--offline` startup and `slac-artifacts verify` remain preflight/load operations:
+they require an installed copy and never implicitly restore an archive.
+
+## Restore an absent installation
+
+After a successful durable download or migration, the saved local reference and
+archive permit restoration without the original checkout or publication URL:
+
+```bash
+uv run slac-cache restore BUNDLE_ID
+```
+
+Restoration reads the saved reference, verifies the retained archive checksum,
+validates extracted contents, and atomically installs the missing directory.
+It uses only the local archive, never networking or geometry generation.
+Missing/corrupt archives and mismatched references fail explicitly. An existing
+corrupt installation is not overwritten: preserve and review it separately.
+Selective quarantine/deletion controls are not implemented in this change.
+
+Back up both `archives/` and `references/` to retain this restoration path.
+The read-only inventory's `present-unverified` status is not proof of integrity,
+backup availability, or safe deletion.
+
+## Validation and remaining work
+
+Focused tests cover unchanged legacy startup, independent migration copies,
+source preservation, reproducible archive identity, retained-archive restoration,
+corruption and write-failure isolation, concurrent writers, explicit configuration,
+and inventory/CLI integration. Existing artifact and catalog tests also run.
+
+The final targeted run passed 56 tests:
+
+```bash
+.venv/bin/python -m pytest -q tests/test_storage.py tests/test_artifacts.py \
+  tests/test_cad_catalog.py tests/test_cache_inventory.py
+```
+
+A user-approved development-workstation migration verified all 15,258 payload
+files in the published 43841 baseline, independent source/destination inodes,
+the original published archive SHA-256, and the saved 31-DOF runtime. The durable
+copy plus its archive occupies about 877 MiB; the original cache remains intact.
+This is a local demonstration, not an automatic migration on other machines.
+
+Still separate: persistent/resumable build workspaces, active-use protection,
+intentional selective deletion/quarantine, automated external backup checks,
+and the revision-comparison launcher.

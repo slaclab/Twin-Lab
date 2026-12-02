@@ -1,4 +1,4 @@
-"""Read-only inventory of local geometry caches, artifacts, and exports."""
+"""Inspect local geometry storage or explicitly preserve and restore a bundle."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import BUNDLE_SCHEMA, MANIFEST_NAME, _identity, _validate_reference
-from .paths import CACHE_ROOT, EXPORT_ROOT, REPOSITORY_ROOT
+from .paths import CACHE_ROOT, EXPORT_ROOT, REPOSITORY_ROOT, storage_root
 
 GROUPS = {
     "artifacts": "artifact",
+    "archives": "archive",
     "stage-cad": "tessellation",
     "convex-collision": "decomposition",
     "motion": "motion",
@@ -149,6 +150,12 @@ def inventory(
             raise ValueError(f"Storage roots must not duplicate or overlap: {root}")
         selected.append(resolved)
     references = _references(repo_root)
+    for root in selected:
+        parent = root.parent if root.name in ("artifacts", "archives") else root
+        for path in sorted((parent / "references").glob("*.json")):
+            reference = _read_object(path)
+            _validate_reference(reference)
+            references.setdefault(reference["bundle_id"], []).append(reference)
     total = Usage()
     seen: set[tuple[int, int]] = set()
     reports = []
@@ -175,8 +182,12 @@ def inventory(
         _record(total, facts, seen)
         children = sorted(root.iterdir())
         groups: list[tuple[Path, str, bool]] = []
-        if root.name == "artifacts":
-            kind = "archive" if root.parent.name == "exports" else "artifact"
+        if root.name in ("artifacts", "archives"):
+            kind = (
+                "archive"
+                if root.name == "archives" or root.parent.name == "exports"
+                else "artifact"
+            )
             groups.append((root, kind, False))
         else:
             for child in children:
@@ -194,9 +205,9 @@ def inventory(
                         else ("archive" if child.name.endswith(".tar.gz") else "unclassified")
                     )
                     entries.append(_entry(child, kind, references, counters))
-            if root.name == "twin_lab" and not any(
-                group[0].name == "artifacts" for group in groups
-            ):
+            if (
+                root.name in ("twin_lab", "twin-lab") or (root / "references").is_dir()
+            ) and not any(group[0].name == "artifacts" for group in groups):
                 artifact_path = root / "artifacts"
                 if not artifact_path.exists() and not artifact_path.is_symlink():
                     groups.append((artifact_path, "artifact", False))
@@ -237,7 +248,9 @@ def _entry(
     counters: list[tuple[Usage, set[tuple[int, int]]]],
 ) -> dict[str, Any]:
     usage = _measure(path, counters)
-    if kind == "artifact" and path.name.startswith(".install-"):
+    if kind == "archive" and path.name.startswith(".archive-"):
+        kind = "archive-workspace"
+    elif kind == "artifact" and path.name.startswith(".install-"):
         kind = "install-workspace"
     elif kind == "artifact" and not path.is_dir():
         kind = "archive" if path.name.endswith(".tar.gz") else "unclassified"
@@ -278,14 +291,53 @@ def main() -> None:
             "--root",
             type=Path,
             action="append",
-            help="Storage root to scan; repeat for multiple roots. Defaults to caches and exports.",
+            help="Storage root to scan; repeat. Defaults to durable storage, caches and exports.",
         )
         command.add_argument(
             "--json", action="store_true", help="Print machine-readable byte counts"
         )
+    migrate = commands.add_parser(
+        "migrate", help="Copy one verified bundle; never delete its source"
+    )
+    migrate.add_argument("bundle_id", help="Exact bundle ID from slac-cache list")
+    migrate.add_argument(
+        "--source",
+        type=Path,
+        default=CACHE_ROOT / "artifacts",
+        help="Existing installed-artifact store; defaults to this checkout's store",
+    )
+    migrate.add_argument("--json", action="store_true")
+    restore = commands.add_parser(
+        "restore", help="Restore a missing bundle from retained local data"
+    )
+    restore.add_argument("bundle_id", help="Exact bundle ID with a saved recovery reference")
+    restore.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
-        report = inventory(args.root if args.root is not None else [CACHE_ROOT, EXPORT_ROOT])
+        if args.command == "migrate":
+            from .storage import migrate_bundle
+
+            result = migrate_bundle(args.bundle_id, args.source)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Verified durable installation: {result['installed']}")
+                print(f"Retained recovery archive: {result['archive']}")
+                print(f"Saved recovery reference: {result['reference']}")
+                print(f"Source preserved: {result['source']}")
+            return
+        if args.command == "restore":
+            from .storage import restore_bundle
+
+            installed = restore_bundle(args.bundle_id)
+            if args.json:
+                print(json.dumps({"bundle_id": args.bundle_id, "installed": str(installed)}))
+            else:
+                print(f"Verified local restoration: {installed}")
+            return
+        report = inventory(
+            args.root if args.root is not None else [storage_root(), CACHE_ROOT, EXPORT_ROOT]
+        )
     except (OSError, ValueError) as error:
         parser.exit(2, f"Cache inventory: {error}\n")
     if args.json:

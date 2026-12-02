@@ -12,8 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .artifacts import file_sha256, install_bundle
+from .artifacts import file_sha256
 from .paths import CACHE_ROOT, REPOSITORY_ROOT, resolve_repo_path
+from .storage import resolve_bundle
 
 CATALOG_SCHEMA = "twin-lab-cad-revision/v1"
 
@@ -244,8 +245,9 @@ def resolve_revision_runtime(
         raise ValueError("CAD revision has no matching verified bundle; review and build it first")
     if len(choices) != 1:
         raise ValueError("CAD revision has multiple bundles; select an exact --bundle ID")
-    installed = install_bundle(
-        choices[0]["reference"], store or CACHE_ROOT / "artifacts", offline=offline,
+    installed = resolve_bundle(
+        choices[0]["reference"], store=store,
+        legacy_store=CACHE_ROOT / "artifacts", offline=offline,
     )
     validate_runtime(installed)
     return installed

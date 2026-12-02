@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from .artifacts import create_bundle, file_sha256, install_bundle
+from .artifacts import create_bundle, file_sha256
 from .paths import (
     CACHE_ROOT,
     EXPORT_ROOT,
@@ -25,6 +25,7 @@ from .paths import (
     resolve_repo_path,
     review_artifact_stem,
 )
+from .storage import resolve_bundle
 
 RUNTIME_SCHEMA = "twin-lab-collision-runtime/v2"
 SUPPORTED_RUNTIME_SCHEMAS = {"twin-lab-collision-runtime/v1", RUNTIME_SCHEMA}
@@ -330,7 +331,9 @@ def resolve_runtime(
         )
     descriptor = json.loads(selected.read_text(encoding="utf-8"))
     validate_inputs(inventory, descriptor)
-    root = install_bundle(descriptor, store or CACHE_ROOT / "artifacts", offline=offline)
+    root = resolve_bundle(
+        descriptor, store=store, legacy_store=CACHE_ROOT / "artifacts", offline=offline,
+    )
     runtime = json.loads((root / "runtime.json").read_text(encoding="utf-8"))
     if runtime.get("schema") not in SUPPORTED_RUNTIME_SCHEMAS:
         raise ValueError("Unsupported installed collision runtime")
@@ -471,7 +474,7 @@ def main() -> None:
                 cad_metadata=cad_metadata,
             )
             descriptor["cad"] = cad_metadata
-        root = install_bundle(descriptor, CACHE_ROOT / "artifacts")
+        root = resolve_bundle(descriptor, legacy_store=CACHE_ROOT / "artifacts")
         if args.url:
             if not args.url.startswith("https://"):
                 raise ValueError("Published bundle URLs must use HTTPS")

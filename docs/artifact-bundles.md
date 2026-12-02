@@ -165,8 +165,11 @@ geometry rebuild. An incompatible runtime format must use a new schema version.
 
 Archives are reproducible for identical bundle contents. Installation verifies
 the archive and its complete file manifest in a temporary directory, then
-atomically installs `.cache/twin_lab/artifacts/<bundle-id>/`. Installed files are
-read-only. Path traversal, links, missing files, and checksum mismatches are
+atomically installs the per-user durable store's `artifacts/<bundle-id>/`.
+New durable downloads also retain verified compressed recovery archives.
+Existing checkout-local installations remain usable until explicitly migrated;
+see [durable storage and recovery](storage.md). Installed files are read-only.
+Path traversal, links, missing files, and checksum mismatches are
 rejected. Corrupt installed data is reported, not silently rebuilt or overwritten.
 
 Keep the published archive available independently of local caches. Installed
@@ -181,11 +184,13 @@ uv run slac-cache usage
 uv run slac-cache list --json
 ```
 
-The defaults inspect this checkout's `.cache/twin_lab` and `exports`. The list
+The defaults inspect the configured durable store, this checkout's
+`.cache/twin_lab`, and `exports`. The list
 shows individual installed bundles, tessellation/decomposition groups, archive
 files, build workspaces, and unclassified legacy directories. Committed references
 identify missing bundles and provide assembly/revision labels and source URLs.
 Embedded bundle metadata supplies labels for installed experimental bundles too.
+Local recovery references also identify preserved experimental bundles.
 Other worktrees are not scanned automatically. Select storage roots explicitly:
 
 ```bash

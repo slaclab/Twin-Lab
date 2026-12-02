@@ -212,6 +212,8 @@ def test_capture_command_automatically_catalogs_and_embeds_metadata(tmp_path, mo
     root = tmp_path / "repo"
     inventory, package, scene, decomposition = _runtime_source(root / "author")
     cache = root / ".cache" / "twin_lab"
+    durable = tmp_path / "durable"
+    monkeypatch.setenv("TWIN_LAB_STORAGE_ROOT", str(durable))
     monkeypatch.setattr(collision_artifacts, "REPOSITORY_ROOT", root)
     monkeypatch.setattr(collision_artifacts, "CACHE_ROOT", cache)
     monkeypatch.setattr(sdf_compiler, "package_is_current", lambda *args, **kwargs: True)
@@ -227,7 +229,7 @@ def test_capture_command_automatically_catalogs_and_embeds_metadata(tmp_path, mo
     assert records[0]["status"] == "cached"
     descriptor = json.loads(selected.read_text())
     assert descriptor["cad"]["revision_id"] == records[0]["revision_id"]
-    manifest_path = cache / "artifacts" / descriptor["bundle_id"] / "bundle.json"
+    manifest_path = durable / "artifacts" / descriptor["bundle_id"] / "bundle.json"
     manifest = json.loads(manifest_path.read_text())
     assert manifest["metadata"]["cad"] == descriptor["cad"]
 

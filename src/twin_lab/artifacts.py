@@ -74,6 +74,15 @@ def create_bundle(
     manifest = {"schema": BUNDLE_SCHEMA, "inputs": inputs, "files": files}
     if metadata is not None:
         manifest["metadata"] = metadata
+    return _write_archive(source, archive, manifest)
+
+
+def _write_archive(
+    source: Path, archive: Path, manifest: dict[str, Any],
+) -> dict[str, Any]:
+    source, archive = source.resolve(), archive.resolve()
+    if archive.is_relative_to(source):
+        raise ValueError("Bundle archive must be outside its source directory")
     manifest_bytes = _canonical(manifest)
     archive.parent.mkdir(parents=True, exist_ok=True)
     with archive.open("xb") as output:
@@ -83,11 +92,14 @@ def create_bundle(
                     header = tarfile.TarInfo(MANIFEST_NAME)
                     header.size = len(manifest_bytes)
                     bundle.addfile(header, io.BytesIO(manifest_bytes))
-                    for name, facts in files.items():
+                    for name in sorted(manifest["files"], key=PurePosixPath):
+                        facts = manifest["files"][name]
                         header = tarfile.TarInfo(name)
                         header.size = facts["size"]
                         with (source / name).open("rb") as stream:
                             bundle.addfile(header, stream)
+            output.flush()
+            os.fsync(output.fileno())
         except BaseException:
             archive.unlink(missing_ok=True)
             raise
@@ -96,22 +108,29 @@ def create_bundle(
         "bundle_id": _identity(manifest),
         "sha256": file_sha256(archive),
         "url": archive.as_uri(),
-        "inputs": inputs,
+        "inputs": manifest["inputs"],
     }
 
 
-def verify_bundle(directory: Path, reference: dict[str, Any]) -> dict[str, Any]:
-    """Verify every file before using an installed revision, without repairing it."""
-    _validate_reference(reference)
+def _read_manifest(directory: Path, bundle_id: str) -> dict[str, Any]:
+    if directory.is_symlink():
+        raise ValueError("Artifact directory must not be a symlink")
     manifest_path = directory / MANIFEST_NAME
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise ValueError("Artifact checksum verification failed: missing bundle manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("schema") != BUNDLE_SCHEMA or _identity(manifest) != reference["bundle_id"]:
+    if not isinstance(manifest, dict) or manifest.get("schema") != BUNDLE_SCHEMA or (
+        _identity(manifest) != bundle_id
+    ):
         raise ValueError("Artifact manifest checksum mismatch")
-    if manifest.get("inputs") != reference.get("inputs"):
-        raise ValueError("Artifact input manifest mismatch")
-    expected = manifest["files"]
+    return manifest
+
+
+def _verify_files(directory: Path, manifest: dict[str, Any]) -> None:
+    manifest_path = directory / MANIFEST_NAME
+    expected = manifest.get("files")
+    if not isinstance(expected, dict) or not expected:
+        raise ValueError("Artifact manifest must describe its files")
     actual = set()
     for path in directory.rglob("*"):
         if path.is_symlink():
@@ -121,12 +140,63 @@ def verify_bundle(directory: Path, reference: dict[str, Any]) -> dict[str, Any]:
     if actual != set(expected):
         raise ValueError("Artifact checksum verification failed: file set mismatch")
     for name, facts in expected.items():
-        if not _safe_name(name):
+        if not isinstance(name, str) or not _safe_name(name):
             raise ValueError("Unsafe artifact path")
+        if not isinstance(facts, dict) or not isinstance(facts.get("size"), int) or (
+            not isinstance(facts.get("sha256"), str)
+        ):
+            raise ValueError(f"Invalid artifact file metadata: {name}")
         path = directory / name
         if path.stat().st_size != facts["size"] or file_sha256(path) != facts["sha256"]:
             raise ValueError(f"Artifact checksum mismatch: {name}; restore this bundle explicitly")
+
+
+def verify_bundle(directory: Path, reference: dict[str, Any]) -> dict[str, Any]:
+    """Verify every file before using an installed revision, without repairing it."""
+    _validate_reference(reference)
+    manifest = _read_manifest(directory, reference["bundle_id"])
+    if manifest.get("inputs") != reference.get("inputs"):
+        raise ValueError("Artifact input manifest mismatch")
+    _verify_files(directory, manifest)
     return manifest
+
+
+def archive_installed_bundle(directory: Path, archive: Path) -> dict[str, Any]:
+    """Recreate a verified bundle's archive without altering any installed files."""
+    manifest = _read_manifest(directory, directory.name)
+    _verify_files(directory, manifest)
+    if not isinstance(manifest.get("inputs"), dict):
+        raise ValueError("Artifact manifest must describe its inputs")
+    return _write_archive(directory, archive, manifest)
+
+
+def retain_archive(archive: Path, archive_store: Path, digest: str) -> Path:
+    """Save a verified archive atomically without replacing any existing archive."""
+    if file_sha256(archive) != digest:
+        raise ValueError("Archive checksum mismatch")
+    destination = archive_store / f"{digest}.tar.gz"
+    if destination.is_symlink():
+        raise ValueError("Retained archive must not be a symlink")
+    if destination.exists():
+        if file_sha256(destination) != digest:
+            raise ValueError("Retained archive checksum mismatch; restore it explicitly")
+        return destination
+    archive_store.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".archive-", dir=archive_store) as temporary:
+        staged = Path(temporary) / "archive.tar.gz"
+        with archive.open("rb") as source, staged.open("xb") as target:
+            shutil.copyfileobj(source, target)
+            target.flush()
+            os.fsync(target.fileno())
+        if file_sha256(staged) != digest:
+            raise ValueError("Archive changed while saving its recovery copy")
+        staged.chmod(0o444)
+        try:
+            os.link(staged, destination)
+        except FileExistsError:
+            if destination.is_symlink() or file_sha256(destination) != digest:
+                raise ValueError("Retained archive checksum mismatch") from None
+    return destination
 
 
 def _unpack(archive: Path, destination: Path, reference: dict[str, Any]) -> None:
@@ -167,7 +237,8 @@ def _unpack(archive: Path, destination: Path, reference: dict[str, Any]) -> None
 
 
 def install_bundle(
-    reference: dict[str, Any], store: Path, *, offline: bool = False
+    reference: dict[str, Any], store: Path, *, offline: bool = False,
+    archive_store: Path | None = None,
 ) -> Path:
     """Fetch, verify and atomically install a revision; never overwrite another revision."""
     _validate_reference(reference)
@@ -180,7 +251,15 @@ def install_bundle(
         return destination
     if offline:
         raise FileNotFoundError("Artifact is not installed; fetch it before using offline mode")
-    url = reference.get("url", "")
+    saved_archive = (
+        archive_store / f"{reference['sha256']}.tar.gz" if archive_store is not None else None
+    )
+    if saved_archive is not None and saved_archive.is_symlink():
+        raise ValueError("Retained archive must not be a symlink")
+    url = (
+        saved_archive.resolve().as_uri() if saved_archive is not None and saved_archive.exists()
+        else reference.get("url", "")
+    )
     if urlparse(url).scheme not in ("https", "file"):
         raise ValueError("Artifact URL must use HTTPS or a local file URL")
     store.mkdir(parents=True, exist_ok=True)
@@ -194,6 +273,8 @@ def install_bundle(
         extracted = staging / "bundle"
         extracted.mkdir()
         _unpack(archive, extracted, reference)
+        if archive_store is not None:
+            retain_archive(archive, archive_store, reference["sha256"])
         try:
             os.rename(extracted, destination)
         except OSError as error:
