@@ -12,7 +12,6 @@ import json
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
-from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -25,6 +24,7 @@ from .collision import (
     read_collision_excluded_parts,
     read_home_ignored_pairs,
 )
+from .memory import report_memory
 from .meshcat_ui import FRAMING_DISTANCE, ISOMETRIC_DIRECTION, stage_stack_label
 from .paths import resolve_repo_path
 
@@ -160,12 +160,51 @@ def read_joint_metadata(package_dir: Path) -> list[SliderJoint]:
         ]
 
 
+class _KinematicView:
+    """Render from joint state alone, without cloning SceneGraph's collision engine."""
+
+    def __init__(self, model: CollisionModel):
+        self._model = model
+        plant = model.scene.plant
+        self._context = plant.CreateDefaultContext()
+        plant.SetPositions(
+            self._context,
+            plant.GetPositions(plant.GetMyContextFromRoot(model.context)),
+        )
+        self._inspector = model.scene.scene_graph.model_inspector()
+        self._frames = [
+            (frame, plant.GetBodyFromFrameId(frame))
+            for frame in self._inspector.GetAllFrameIds()
+            if frame != model.scene.scene_graph.world_frame_id()
+        ]
+
+    def set_positions(self, positions):
+        self._model.set_positions(positions, plant_context=self._context)
+
+    def inspector(self):
+        return self._inspector
+
+    def GetPoseInWorld(self, geometry_id):
+        plant = self._model.scene.plant
+        body = plant.GetBodyFromFrameId(self._inspector.GetFrameId(geometry_id))
+        return body.EvalPoseInWorld(self._context) @ self._inspector.GetPoseInFrame(
+            geometry_id
+        )
+
+    def publish(self, meshcat):
+        for frame, body in self._frames:
+            path = self._inspector.GetName(frame).replace("::", "/")
+            meshcat.SetTransform(
+                f"{VISUALIZER_PREFIX}/{path}",
+                body.EvalPoseInWorld(self._context),
+            )
+
+
 class _CollisionWorker:
-    """One in-flight query on a private Drake context, never a queue of old poses."""
+    """Own the full query context; rendering never reads or mutates it after handoff."""
 
     def __init__(self, model):
-        self._model = copy(model)
-        self._model.context = model.context.Clone()
+        self._model = model
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="collision")
         self._future = None
         self._key = None
@@ -174,24 +213,31 @@ class _CollisionWorker:
     def busy(self):
         return self._future is not None
 
-    def submit(self, key, positions, *, warn_m, verify=False, with_mesh=False):
+    def submit(
+        self, key, positions, *, warn_m, verify=False, with_mesh=False, detect=True, beams=()
+    ):
         if self.busy:
             raise RuntimeError("A collision query is already running")
         self._key = key
         self._future = self._executor.submit(
-            self._check, dict(positions), warn_m, verify, with_mesh
+            self._check, dict(positions), warn_m, verify, with_mesh, detect, beams
         )
 
-    def _check(self, positions, warn_m, verify, with_mesh):
+    def _check(self, positions, warn_m, verify, with_mesh, detect, beams):
         started = time.monotonic()
         self._model.set_positions(positions)
-        report = self._model.report(warn_m=warn_m)
+        report = self._model.report(warn_m=warn_m) if detect else None
         refinements = ()
-        if verify:
+        if verify and report is not None:
             report, refinements = self._model.verify(
                 report, limit=OFFENDER_LIMIT, with_mesh=with_mesh
             )
-        return report, refinements, time.monotonic() - started
+        check_seconds = time.monotonic() - started
+        beam_result = None
+        if beams:
+            beam_start = time.monotonic()
+            beam_result = (_trace_beams(self._model, beams), time.monotonic() - beam_start)
+        return report, refinements, check_seconds, beam_result
 
     def poll(self, key):
         if self._future is None or not self._future.done():
@@ -298,8 +344,11 @@ def run_collision_viewer(
     highlighter = _Highlighter(
         meshcat, model, frozenset(package_stamp.get("collision_only_parts", []))
     )
+    view = _KinematicView(model)
+    scene.diagram.ForcedPublish(model.context)
     checker = _CollisionWorker(model)
     beam_drawer = _BeamDrawer(meshcat) if beam_specs else None
+    report_memory("viewer ready with full collision worker")
 
     print(f"{len(joints)} joints")
     print("Offending parts light up: YELLOW inside the warning band, RED where they touch.")
@@ -392,7 +441,7 @@ def run_collision_viewer(
             # long enough to swallow whatever is clicked next. The framing only has to
             # contain the assembly, so the first measurement is kept.
             if assembly_bounds is None:
-                assembly_bounds = _assembly_bounds(model)
+                assembly_bounds = _assembly_bounds(model, query=view)
             _look_isometric(meshcat, assembly_bounds)
 
         if (wanted_collision, wanted_animating, wanted_show_all) != (
@@ -447,7 +496,7 @@ def run_collision_viewer(
         log_clicks = new_log
         log_requested = collision_on and (log_requested or asked)
         pose = (values, warn_m, verify_on)
-        request_key = (tuple(values), warn_m, verify_on)
+        request_key = (tuple(values), warn_m, verify_on, collision_on)
         moved = pose != previous_pose
         if moved:
             previous_pose = pose
@@ -455,22 +504,34 @@ def run_collision_viewer(
             mesh_pending = verify_on and collision_on
             detect_pending = True
             beam_pending = beam_on
-            model.set_positions(
+            view.set_positions(
                 {
                     joint.joint_name: joint.to_sdf(value)
                     for joint, value in zip(joints, values, strict=True)
                 }
             )
-            scene.diagram.ForcedPublish(model.context)
+            view.publish(meshcat)
             if collision_on:
                 highlighter.clear()
                 highlighter.isolate(False)
                 pending_report = None
                 readout = _set_readout(meshcat, ["Checking current pose..."], readout)
         mesh_due = mesh_pending and not animating and tick >= settled_at
-        result = checker.poll(request_key if collision_on else None)
-        if collision_on and result is not None:
-            report, refinements, check_seconds = result
+        result = checker.poll(request_key if collision_on or beam_on else None)
+        if result is not None:
+            report, refinements, check_seconds, beam_result = result
+            if beam_on and beam_drawer is not None and beam_result is not None:
+                paths, beam_seconds = beam_result
+                beam_drawer.update(paths)
+                summary = "; ".join(path.summary() for path in paths)
+                if summary != previous_beam_summary:
+                    previous_beam_summary = summary
+                    for path in paths:
+                        print(path.summary())
+                next_beam = time.monotonic() + DETECT_DUTY * beam_seconds
+        else:
+            report = None
+        if collision_on and report is not None:
             if report.status != previous_status:
                 previous_status = report.status
                 _set_status(meshcat, report.status)
@@ -487,11 +548,17 @@ def run_collision_viewer(
             elif report.summary() != previous_summary:
                 previous_summary = report.summary()
                 print(report.summary())
-        detect_due = log_requested or mesh_due or (detect_pending and tick >= next_detect)
-        if collision_on and detect_due and not checker.busy:
-            detect_pending = False
-            with_mesh = mesh_due or log_requested
-            mesh_pending = verify_on and not with_mesh
+        detect_due = collision_on and (
+            log_requested or mesh_due or (detect_pending and tick >= next_detect)
+        )
+        beam_due = beam_on and beam_pending and tick >= next_beam
+        if (detect_due or beam_due) and not checker.busy:
+            if collision_on:
+                detect_pending = False
+            if beam_due:
+                beam_pending = False
+            with_mesh = collision_on and (mesh_due or log_requested)
+            mesh_pending = collision_on and verify_on and not with_mesh
             checker.submit(
                 request_key,
                 {joint.joint_name: joint.to_sdf(value)
@@ -499,24 +566,13 @@ def run_collision_viewer(
                 warn_m=warn_m,
                 verify=verify_on,
                 with_mesh=with_mesh,
+                detect=collision_on,
+                beams=beam_specs if beam_due else (),
             )
             next_detect = tick + detector_period
-            pending_report = None
-            readout = _set_readout(meshcat, ["Checking current pose..."], readout)
-        # Same duty-cycle bargain as the detector: the trace is charged against its own
-        # measured cost, so it takes a fixed share of the loop however long it runs.
-        if beam_on and beam_drawer is not None and beam_pending and tick >= next_beam:
-            beam_pending = False
-            beam_start = time.monotonic()
-            paths = _trace_beams(model, beam_specs)
-            beam_drawer.update(paths)
-            summary = "; ".join(path.summary() for path in paths)
-            if summary != previous_beam_summary:
-                previous_beam_summary = summary
-                for path in paths:
-                    print(path.summary())
-            beam_cost = time.monotonic() - beam_start
-            next_beam = time.monotonic() + DETECT_DUTY * beam_cost
+            if collision_on:
+                pending_report = None
+                readout = _set_readout(meshcat, ["Checking current pose..."], readout)
         # Republishing the labels is the most expensive thing this viewer sends, so it is
         # rate limited against every pose source and then flushed from whichever report is
         # newest - publishing in the detect block instead would leave the settled pose
@@ -896,7 +952,7 @@ def isometric_camera(lower: np.ndarray, upper: np.ndarray) -> tuple[np.ndarray, 
     return target + direction * radius * FRAMING_DISTANCE, target
 
 
-def _assembly_bounds(model: CollisionModel) -> tuple[np.ndarray, np.ndarray] | None:
+def _assembly_bounds(model: CollisionModel, *, query=None) -> tuple[np.ndarray, np.ndarray] | None:
     """The world-frame bounding box of everything the plant collides with, or ``None``.
 
     The compiled package bakes each part's transform into its hull meshes rather than
@@ -907,7 +963,8 @@ def _assembly_bounds(model: CollisionModel) -> tuple[np.ndarray, np.ndarray] | N
     """
     from pydrake.geometry import Role
 
-    query = _query_object(model)
+    if query is None:
+        query = _query_object(model)
     inspector = query.inspector()
     lower = np.full(3, np.inf)
     upper = np.full(3, -np.inf)

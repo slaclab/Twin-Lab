@@ -36,3 +36,13 @@ def test_scene_reports_clearance_then_interference() -> None:
     )
     moved = scene.signed_distances(context, max_distance_m=0.1)
     assert min(report.distance_m for report in moved) < 0.0
+
+
+def test_releasing_allocation_cache_preserves_live_cloned_and_new_contexts() -> None:
+    scene = load_scene(SCENE)
+    original = scene.create_context()
+    before = scene.signed_distances(original, max_distance_m=0.1)
+    another = scene.create_context()
+    assert scene.signed_distances(original, max_distance_m=0.1) == before
+    assert scene.signed_distances(original.Clone(), max_distance_m=0.1) == before
+    assert scene.signed_distances(another, max_distance_m=0.1) == before

@@ -10,7 +10,76 @@ Open two independent collision viewers side by side. First decide what changes:
 
 Neither mode synchronizes cameras, sliders, poses, or replay. Comparing the
 images alone is not a clearance measurement. Opening two large models can
-require substantial memory and time.
+require substantial memory and time. Full collision detection remains enabled
+on both sides; the launcher never substitutes a visual-only mode.
+
+## Memory protection and profiling
+
+The launcher keeps **2,048 MiB of available RAM** as headroom by default.
+It checks before loading, during each startup, and throughout the comparison.
+Before starting the second viewer it also budgets the first viewer's observed
+process high-water RSS plus 25%. This is an estimate, not a guarantee: another
+revision can be larger. If available RAM drops below the reserve, the launcher
+reports the shortage, exits nonzero, and stops only its own viewers. It never
+reduces collision fidelity, deletes caches, or changes the host's swap settings.
+
+The guard uses Linux `/proc` and honors cgroup v2 memory limits, including
+ancestor limits. It does not count swap as available RAM. A plan checks current
+headroom only; it cannot certify that two unknown models fit. Polling is not an
+OS memory reservation, and cannot guarantee protection from abrupt allocations
+or unrelated processes exhausting the host.
+
+Use `--min-available-memory-mib N` to increase the reserve for a busy host.
+`--min-available-memory-mib 0` explicitly disables protection and prints a
+warning; it is also required on platforms without the supported memory probe.
+Disabling protection is **not** a remedy for insufficient RAM. These safeguards
+apply while the comparison launcher supervises the viewers, not to independent
+`slac-collision` launches.
+
+To collect allocation samples, prefix the comparison command (or a standalone
+collision viewer command) with:
+
+```bash
+TWIN_LAB_MEMORY_PROFILE=1 slac-compare cad ...
+```
+
+Each viewer log then includes `Memory profile:` JSON records with phase,
+monotonic time, resident/high-water MiB, and available system RAM. This does not
+rebuild geometry or change collision settings. Samples cover parsing,
+finalization, context allocation/cache release, reviewed filters and readiness;
+they are checkpoints, not a continuous peak-memory trace.
+
+The viewer now keeps one full collision-query context owned by its worker.
+Rendering uses a separate **joint-state-only** plant context and publishes body
+transforms, retaining the existing illustration meshes and collision highlights.
+Clearance, optional CAD refinement, and beam queries run on the worker's full
+geometry context; results from obsolete poses are discarded. No collision
+geometry or reviewed filter is removed. Drake's unused augmented-model allocation
+cache is released by reapplying the unchanged SceneGraph configuration after
+context creation. Existing contexts and future context semantics are preserved;
+the memory benefit depends on Drake's cache implementation.
+
+### Published-model acceptance, 2026-12-02
+
+On the 15.5 GiB Linux/WSL test environment (Python 3.13, Drake 1.55), the
+published complete 43841 baseline (`4a977e1d...`) and November (`e7fc3f22...`)
+bundles reached readiness together with all 7,386 / 7,369 collision geometries
+and 31 joints on each side.
+
+| Resident memory sample | Before | After |
+| --- | ---: | ---: |
+| Baseline viewer | 7.66 GiB | 4.43 GiB |
+| November viewer | 7.61 GiB | 4.42 GiB |
+
+These are observed process RSS samples, not universal budgets or equivalent
+workload peaks. The new processes' high-water RSS reached 4.92 / 4.88 GiB during
+loading. Both stayed running with the default guard, about 4.4 GiB available
+system RAM, full collision checking, independent detector slider changes,
+reset, rendering/highlights, isometric framing, beam tracing and optional CAD
+refinement. Stopping one through the browser stopped both with launcher exit 0.
+No published bundle, collision settings, cache contents or swap configuration
+was changed. Performance and memory still depend on model, workload and Drake
+version; repeat this test after geometry or dependency changes.
 
 ## Prepare once, while online
 

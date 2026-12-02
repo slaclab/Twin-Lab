@@ -3,6 +3,28 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - full-collision comparison memory
+
+- Replace the viewer's full collision-context clone with independent lightweight
+  joint state for rendering. The worker exclusively owns the full clearance,
+  optional CAD refinement and beam-query context; obsolete pose results remain
+  suppressed. Collision geometry, reviewed filters and accuracy are unchanged.
+- Release Drake's unused augmented-model context-allocation cache by reapplying
+  its unchanged configuration. Do not remove roles, simplify hulls, regenerate
+  bundles, or delete expensive caches.
+- Add opt-in `TWIN_LAB_MEMORY_PROFILE=1` phase measurements and comparison memory
+  admission/monitoring with a default 2,048 MiB reserve, cgroup v2 limits,
+  second-viewer sizing estimate, explicit failure and owned-viewer cleanup.
+- Add focused collision/context, kinematic-transform and memory-pressure tests
+  to the supported-Python CI gate. See the [comparison guide](docs/comparison.md)
+  for safety boundaries and reproducible profiling.
+- Live published-model acceptance: both complete 43841 revisions ran together
+  with full collision checking and CAD refinement on the 15.5 GiB host.
+  Observed viewer RSS fell from about 7.6 to 4.4 GiB each; loading peaks were
+  about 4.9 GiB each. Browser motion/reset/framing and supervised stop passed.
+- Local validation: 254 directly affected regression tests passed, Ruff passed,
+  and editor diagnostics reported no errors in the changed Python modules.
+
 ## Unreleased - restore reviewed stage-catalog regression checks
 
 - Removed the historical 43841 expected-failure exemption and split its broad

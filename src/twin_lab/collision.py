@@ -13,13 +13,18 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import yaml
 
 from .clearance_refine import ClearanceRefiner, Refinement
+from .memory import report_memory
 from .paths import resolve_repo_path
 from .scene import DrakeScene, load_scene
+
+if TYPE_CHECKING:
+    from pydrake.systems.framework import Context
 
 PART_PATTERN = re.compile(r"(?<![0-9A-Za-z])([AP]\d{3,4})(?![0-9A-Za-z])", re.IGNORECASE)
 # Compiled joint names carry the stage they drive, e.g. ``middle_crystal_a044_motion``.
@@ -205,6 +210,7 @@ class CollisionModel:
         self._home_geometry_poses: dict[str, np.ndarray] | None = None
         self.reopened_joints = self._reopen_joint_adjacent_pairs()
         self._configure_stack_interference_filters()
+        report_memory("reviewed collision filters applied")
         self.refiner = (
             ClearanceRefiner(decomposition_dir) if decomposition_dir is not None else None
         )
@@ -420,11 +426,14 @@ class CollisionModel:
             if plant.get_joint(JointIndex(index)).num_positions() == 1
         ]
 
-    def set_positions(self, positions: Mapping[str, float]) -> None:
-        """Set scalar joints by unscoped SDF joint name, clamped to the reviewed limits."""
+    def set_positions(
+        self, positions: Mapping[str, float], *, plant_context: Context | None = None
+    ) -> None:
+        """Set clamped scalar joints in the query or a standalone kinematic context."""
 
         plant = self.scene.plant
-        plant_context = plant.GetMyMutableContextFromRoot(self.context)
+        if plant_context is None:
+            plant_context = plant.GetMyMutableContextFromRoot(self.context)
         values = plant.GetPositions(plant_context).copy()
         for name, value in positions.items():
             joint = plant.GetJointByName(name)

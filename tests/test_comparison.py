@@ -110,6 +110,7 @@ def inputs(tmp_path):
         "--left-bundle", BUNDLE, "--right-bundle", BUNDLE,
         "--left-port", str(left_port), "--right-port", str(right_port),
         "--log-dir", str(log), "--startup-timeout", "2",
+        "--min-available-memory-mib", "0",
     ]
     return root, other, log, args
 
@@ -291,3 +292,62 @@ def test_rejects_non_exact_identifiers_and_same_software_paths(inputs):
     result = run([*args, "--plan"])
     assert result.returncode == 2
     assert "separate worktrees" in result.stderr
+
+
+def test_memory_admission_refuses_before_starting_any_viewer(inputs, monkeypatch, capsys):
+    root, _, log, args = inputs
+    args[-1] = "2048"
+    monkeypatch.setattr(comparison, "available_memory_bytes", lambda: 2048 * 1024**2 - 1)
+    assert comparison.main(args) == 2
+    assert "Insufficient RAM" in capsys.readouterr().err
+    assert not (root / "started").exists()
+    assert not list(log.iterdir())
+
+
+@pytest.mark.parametrize("phase", ["startup", "second-admission", "running"])
+def test_memory_pressure_stops_only_owned_viewers(inputs, monkeypatch, capsys, phase):
+    root, _, _, args = inputs
+    args[-1] = "2048"
+    original_wait = comparison._wait_ready
+    ready = []
+
+    def wait(side, *arguments):
+        original_wait(side, *arguments)
+        ready.append(side.name)
+
+    def available():
+        count = len((root / "started").read_text().splitlines()) if (
+            root / "started"
+        ).exists() else 0
+        if (phase == "startup" and count == 1
+                or phase == "second-admission" and ready == ["left"]
+                or phase == "running" and len(ready) == 2):
+            return 1024 * 1024**2
+        return 64 * 1024**3
+
+    monkeypatch.setattr(comparison, "_wait_ready", wait)
+    monkeypatch.setattr(comparison, "available_memory_bytes", available)
+    with socket.socket() as unrelated:
+        unrelated.bind(("127.0.0.1", 0))
+        unrelated.listen()
+        assert comparison.main(args) == 2
+        assert unrelated.fileno() >= 0
+    assert "Insufficient RAM" in capsys.readouterr().err
+    for line in (root / "started").read_text().splitlines():
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(line.split()[0]), 0)
+    assert len(ready) == {"startup": 0, "second-admission": 1, "running": 2}[phase]
+
+
+def test_second_admission_reserves_measured_peak_with_margin(monkeypatch):
+    monkeypatch.setattr(comparison, "available_memory_bytes", lambda: 6000 * 1024**2)
+    with pytest.raises(ValueError, match="estimated for the next viewer"):
+        comparison._check_memory(2048, expected_bytes=4000 * 1024**2)
+    comparison._check_memory(2048, expected_bytes=(6000 - 2048) * 1024**2)
+
+
+def test_unknown_memory_requires_explicit_opt_out(monkeypatch):
+    monkeypatch.setattr(comparison, "available_memory_bytes", lambda: None)
+    with pytest.raises(ValueError, match="explicitly disable"):
+        comparison._check_memory(2048)
+    comparison._check_memory(0)
