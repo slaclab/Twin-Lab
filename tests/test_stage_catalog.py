@@ -109,8 +109,8 @@ def test_stage_cad_cache_tracks_supplemental_mesh_as_input(tmp_path, monkeypatch
         read_step.assert_called_once_with(step)
 
 
-@pytest.mark.xfail(reason="Legacy occurrence assertions predate the reviewed 2026-09-24 STEP")
-def test_43841_inventory_uses_reusable_stage_catalog() -> None:
+@pytest.fixture
+def reviewed_43841():
     catalog = yaml.safe_load(Path("config/stage-catalog.yaml").read_text(encoding="utf-8"))
     inventory = yaml.safe_load(
         Path("cad/DSG-000040389/reviews/43841-stage-stack.inventory.yaml").read_text(
@@ -119,80 +119,86 @@ def test_43841_inventory_uses_reusable_stage_catalog() -> None:
     )
     manifest = json.loads(Path("cad/DSG-000040389/manifest.json").read_text(encoding="utf-8"))
 
-    stages = catalog["stages"]
+    occurrences = {item["ref"]: item for item in manifest["occurrences"]}
+    return inventory, occurrences, catalog["stages"]
+
+
+def test_43841_inventory_uses_reusable_stage_catalog(reviewed_43841) -> None:
+    inventory, occurrences, stages = reviewed_43841
     instances = inventory["stage_instances"]
     references = [instance["ref"] for instance in instances]
 
-    assert inventory["subassembly"]["ref"] == "A037"
-    assert len(instances) == 22
+    root = occurrences[inventory["subassembly"]["ref"]]
+    assert root["name"] == inventory["subassembly"]["name"] == "DSG-000043841"
+    assert root["is_assembly"]
+    assert len(instances) == 29
     assert len(references) == len(set(references))
     assert all(instance["catalog"] in stages for instance in instances)
-
-    occurrences = {item["ref"]: item for item in manifest["occurrences"]}
-    root_id = occurrences[inventory["subassembly"]["ref"]]["id"]
-    jet_root_id = occurrences["A003"]["id"]
     assert all(occurrences[ref]["is_assembly"] for ref in references)
-    # Newer STEP revisions reparent some stage branches under the same top-level assembly,
-    # so the reliable check is that every stage still lives somewhere in the STEP tree,
-    # even when the exact subassembly root path changes.
     assert all(
         occurrences[ref]["id"].startswith("root[1]/DSG-000040389/")
         for ref in references
     )
-    assert root_id.startswith("root[1]/DSG-000040389/")
-    assert jet_root_id.startswith("root[1]/DSG-000040389/")
+    jet_stages = inventory["motion_chains"]["Long Jet"]
+    jet_root = next(item for item in occurrences.values() if item["name"] == "DSG-000007948")
+    assert all(occurrences[ref]["id"].startswith(jet_root["id"] + "/") for ref in jet_stages)
+    assert not jet_root["id"].startswith(root["id"] + "/")
 
+
+def test_43841_static_geometry_retains_reviewed_cad_identities(reviewed_43841) -> None:
+    inventory, occurrences, _ = reviewed_43841
     static_geometry = inventory["static_geometry"]
-    assert [item["ref"] for item in static_geometry] == [
-        "A036",
-        "A028",
-        "A190",
-        "P1355",
-        "A023",
-    ]
-    assert all(item["ref"] in occurrences for item in static_geometry)
-    assert static_geometry[0]["rgba"] == [0.95, 0.78, 0.12, 0.28]
-    assert static_geometry[3]["rgba"] == [0.20, 0.65, 0.95, 0.35]
-
-    visual_styles = inventory["visual_styles"]
-    stage_catalogs = {instance["catalog"] for instance in instances}
-    assert set(visual_styles["stage_models"]) == stage_catalogs
-    styled_attachment_refs = {
-        ref for style in visual_styles["attachment_groups"].values() for ref in style["refs"]
+    expected_names = {
+        "Enclosure assembly": "DSG-000043161",
+        "Camera assembly 1": "DSG-000042902",
+        "Camera assembly 2": "DSG-000042902",
+        "Shield cone": "REF-000226146",
+        "Chamber": "DSG-000044253",
+        "8020 base rail": "DSG-000048647",
+        "8020 base support": "DSG-000105928",
+        "Breadboard": "Thorlabs__Breadboard_18x36x.50_AlAly__MB1836",
+        "8020 support frame": "DSG-000110674",
     }
-    reviewed_attachment_refs = set(inventory["attachment_overrides"]["fixed"])
-    reviewed_attachment_refs.update(
-        ref for refs in inventory["attachment_overrides"]["moving"].values() for ref in refs
-    )
-    assert styled_attachment_refs == reviewed_attachment_refs
-    assert visual_styles["attachment_groups"]["crystal_and_holder"]["refs"] == [
-        "P868",
-        "P871",
-        "P872",
-        "P873",
-        "P875",
-        "P876",
-        "P877",
-        "P891",
-        "P937",
-        "P938",
-        "P939",
-        "P994",
-    ]
-    assert visual_styles["attachment_groups"]["polycap_and_holder"]["refs"] == [
-        "P1010",
-        "P1011",
-        "P1054",
-        "P1055",
-        "P1089",
-        "P1090",
-    ]
-    assert visual_styles["attachment_groups"]["detector_adapter"]["refs"] == [
-        "P2391",
-        "P2393",
-    ]
-    assert visual_styles["attachment_groups"]["detector"]["refs"] == ["P2385"]
+    assert {
+        item["name"]: occurrences[item["ref"]]["name"] for item in static_geometry
+    } == expected_names
+    by_name = {item["name"]: item for item in static_geometry}
+    assert by_name["Enclosure assembly"]["rgba"] == [0.95, 0.78, 0.12, 0.28]
+    assert by_name["Shield cone"]["rgba"] == [0.20, 0.65, 0.95, 0.35]
 
+
+def test_43841_visual_styles_cover_reviewed_optical_payloads(reviewed_43841) -> None:
+    inventory, occurrences, _ = reviewed_43841
+    visual_styles = inventory["visual_styles"]
+    stage_catalogs = {instance["catalog"] for instance in inventory["stage_instances"]}
+    assert set(visual_styles["stage_models"]) == stage_catalogs
+    groups = visual_styles["attachment_groups"]
+    all_refs = [ref for group in groups.values() for ref in group["refs"]]
+    assert len(all_refs) == len(set(all_refs))
+    assert all(ref in occurrences and not occurrences[ref]["is_assembly"] for ref in all_refs)
+    assert [occurrences[ref]["name"] for ref in groups["detector"]["refs"]] == [
+        "EPIX DETECTOR 100P"
+    ]
+    assert [occurrences[ref]["name"] for ref in groups["detector_adapter"]["refs"]] == [
+        "Newport__Pegs__PEG-10", "Newport__Pegs__PEG-10"
+    ]
+    moving = inventory["attachment_overrides"]["moving"]
+    expected_payloads = {
+        "crystal_and_holder": {
+            ref for chain_name in ("North Crystal", "Middle Crystal", "South Crystal")
+            for ref in moving[inventory["motion_chains"][chain_name][-1]]
+        },
+        "polycap_and_holder": {
+            ref for chain in inventory["compound_motion_chains"].values()
+            for ref in moving[chain[-1]["stage_ref"]]
+        },
+    }
+    for group_name, refs in expected_payloads.items():
+        assert set(groups[group_name]["refs"]) == refs
+
+
+def test_43841_stage_catalog_preserves_mechanical_definitions(reviewed_43841) -> None:
+    _, _, stages = reviewed_43841
     detector_stage = stages["micronix_vt_50l_c0014"]
     assert detector_stage["manufacturer"] == "MICRONIX USA"
     assert detector_stage["model"] == "VT-50L-C0014"
@@ -212,87 +218,6 @@ def test_43841_inventory_uses_reusable_stage_catalog() -> None:
     assert stages["kohzu_za05a_w101_bm"]["limits"] == [-0.004, 0.004]
     assert stages["kohzu_za05a_w101_bm"]["axis_local"] == [0.0, 0.0, 1.0]
 
-    assert inventory["hidden_occurrences"] == ["P2361", "P2362", "P2363"]
-    assert inventory["attachment_overrides"]["fixed"] == [
-        "P2439",
-        "P2507",
-        "P2509",
-        "P2623",
-        "P2624",
-        "P2641",
-        "P2698",
-        "P2709",
-        "P2710",
-        "P2711",
-        "P2712",
-        "P2769",
-        "P027",
-        "P003",
-        "P020",
-        "P022",
-        "P024",
-        "P026",
-        "P041",
-        "P043",
-        "P045",
-    ]
-    assert inventory["attachment_overrides"]["moving"]["A058"] == [
-        "P1012",
-        "P1010",
-        "P1011",
-    ]
-    assert inventory["attachment_overrides"]["moving"]["A061"] == [
-        "P1048",
-        "P1054",
-        "P1055",
-    ]
-    assert inventory["attachment_overrides"]["moving"]["A067"] == [
-        "P1091",
-        "P1089",
-        "P1090",
-    ]
-    assert list(inventory["motion_chains"]) == [
-        "Detector",
-        "North Crystal",
-        "Middle Crystal",
-        "South Crystal",
-        "Long Jet",
-    ]
-    assert inventory["motion_chains"]["Long Jet"] == ["A006", "A005", "A004"]
-    assert inventory["motion_chains"]["Detector"] == ["A040"]
-    assert inventory["attachment_overrides"]["moving"]["A040"] == [
-        "P2385",
-        "P2391",
-        "P2393",
-    ]
-    assert occurrences["A040"]["name"] == "mo39154255"
-    assert occurrences["P806"]["name"] == "LIB-000001057"
-    assert occurrences["P806"]["parent_id"] == occurrences["A049"]["id"]
-    assert occurrences["P784"]["name"] == "LIB-000002306"
-    assert occurrences["P783"]["name"] == "Molex__Connector_Receptacle_1Row_6Pin_Female__510210600"
-    assert inventory["reviewed_connections"][0] == ["P806", "P784", "P783"]
-    assert inventory["motion_chains"]["South Crystal"] == ["A055", "A054", "A053", "A052"]
-    assert inventory["attachment_overrides"]["moving"]["A053"] == ["P956"]
-
-    assert list(inventory["compound_motion_chains"]) == [
-        "North Polycap",
-        "Middle Polycap",
-        "South Polycap",
-    ]
-    z_limits = [joints[0]["limits"] for joints in inventory["compound_motion_chains"].values()]
-    assert z_limits == [[-0.004, 0.004]] * 3
-    assert all(math.isclose(upper - lower, 0.008) for lower, upper in z_limits)
-    assert [
-        joints[0]["cad_position"] for joints in inventory["compound_motion_chains"].values()
-    ] == [-0.003105455] * 3
-    bottom_tower = inventory["compound_motion_chains"]["South Polycap"]
-    assert [joint["key"] for joint in bottom_tower] == ["A059:z", "A058:y", "A058:x"]
-    assert [joint["moving_role"] for joint in bottom_tower] == ["moving", "y", "x"]
-    assert bottom_tower[1]["axis_local"] == [1, 0, 0]
-    assert bottom_tower[2]["axis_local"] == [0, 1, 0]
-    assert inventory["attachment_overrides"]["moving"]["A059"] == ["P1017"]
-    assert inventory["attachment_overrides"]["moving"]["A063"] == ["P1049"]
-    assert inventory["attachment_overrides"]["moving"]["A065"] == ["P1096"]
     assert stages["kohzu_za05a_w101_bm"]["component_roles"] == {
         "fixed": [1],
         "moving": [2],
@@ -302,32 +227,127 @@ def test_43841_inventory_uses_reusable_stage_catalog() -> None:
         "y": [3],
         "x": [1],
     }
-    assert inventory["joint_limit_overrides"]["A045"] == {
-        "unit": "degree",
-        "limits": [125, 185],
-        "home": 155,
-        "cad_position": 0,
+
+
+def test_43841_motion_chains_preserve_reviewed_stage_order(reviewed_43841) -> None:
+    inventory, _, _ = reviewed_43841
+    catalogs = {item["ref"]: item["catalog"] for item in inventory["stage_instances"]}
+    assert {
+        name: [catalogs[ref] for ref in refs] for name, refs in inventory["motion_chains"].items()
+    } == {
+        "Detector": ["thorlabs_lx10", "micronix_vt_50l_c0014", "thorlabs_lx10"],
+        "North Crystal": [
+            "kohzu_sxa0750_r01_r_bm", "kohzu_sxa0530_r01_bm",
+            "kohzu_ra04a_w01", "kohzu_sa04b_rt02_bm",
+        ],
+        "Middle Crystal": [
+            "kohzu_sxa0750_r01_bm", "kohzu_sxa0530_r01_bm",
+            "kohzu_ra04a_w01", "kohzu_sa04b_rt02_r_bm",
+        ],
+        "South Crystal": [
+            "kohzu_sxa0750_r01_bm", "kohzu_sxa0530_r01_bm",
+            "kohzu_ra04a_w01", "kohzu_sa04b_rt02_r_bm",
+        ],
+        "Long Jet": ["kohzu_xa05a_l202_r", "kohzu_xa05a_r202", "kohzu_za05a_w101_bm"],
+        "LJ Detector 1": ["lj_detector_vertical", "kohzu_xa05a_r202"],
+        "LJ Detector 2": ["lj_detector_vertical", "kohzu_xa05a_r202"],
     }
-    assert inventory["joint_limit_overrides"]["A040"] == {
+
+
+def test_43841_attachment_overrides_reference_existing_geometry(reviewed_43841) -> None:
+    inventory, occurrences, _ = reviewed_43841
+    moving = inventory["attachment_overrides"]["moving"]
+    stage_refs = {item["ref"] for item in inventory["stage_instances"]}
+    assert set(moving) <= stage_refs
+    attachment_refs = inventory["attachment_overrides"]["fixed"] + [
+        ref for refs in moving.values() for ref in refs
+    ]
+    assert len(attachment_refs) == len(set(attachment_refs))
+    assert all(
+        ref in occurrences and not occurrences[ref]["is_assembly"] for ref in attachment_refs
+    )
+    detector_chain = inventory["motion_chains"]["Detector"]
+    assert [occurrences[ref]["name"] for ref in moving[detector_chain[-1]]] == [
+        "EPIX DETECTOR 100P", "DSG-000112059",
+        "Newport__Pegs__PEG-10", "Newport__Pegs__PEG-10",
+    ]
+    assert [occurrences[ref]["name"] for ref in moving[detector_chain[0]]] == ["DSG-000112061"]
+    assert [occurrences[ref]["name"] for ref in moving[detector_chain[1]]] == ["DSG-000112058"]
+    hidden_names = [occurrences[ref]["name"] for ref in inventory["hidden_occurrences"]]
+    assert hidden_names == [
+        "REF-000168820", "REF-000168820", "REF-000168820",
+        "DSG-000044951", "LIB-000013713", "DSG-000042757",
+    ]
+
+
+def test_43841_reviewed_connections_reference_current_manifest(reviewed_43841) -> None:
+    inventory, occurrences, _ = reviewed_43841
+    connections = inventory["reviewed_connections"]
+    assert connections
+    assert all(len(refs) >= 2 and len(refs) == len(set(refs)) for refs in connections)
+    assert all(ref in occurrences for refs in connections for ref in refs)
+    assert [occurrences[ref]["name"] for ref in connections[0]] == [
+        "LIB-000001057", "LIB-000002306",
+        "Molex__Connector_Receptacle_1Row_6Pin_Female__510210600",
+    ]
+
+
+def test_43841_compound_chains_preserve_polycap_roles_and_travel(reviewed_43841) -> None:
+    inventory, occurrences, _ = reviewed_43841
+    chains = inventory["compound_motion_chains"]
+    assert set(chains) == {"North Polycap", "Middle Polycap", "South Polycap"}
+    catalogs = {item["ref"]: item["catalog"] for item in inventory["stage_instances"]}
+    for name, chain in chains.items():
+        assert [joint["moving_role"] for joint in chain] == ["moving", "y", "x"]
+        assert [joint["axis_local"] for joint in chain] == [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
+        assert [joint["key"] for joint in chain] == [
+            f"{joint['stage_ref']}:{axis}"
+            for joint, axis in zip(chain, ("z", "y", "x"), strict=True)
+        ]
+        assert [catalogs[joint["stage_ref"]] for joint in chain] == [
+            "kohzu_za05a_w101_bm",
+            "kohzu_ya04a_r102_rrn_bm" if name == "North Polycap" else "kohzu_ya04a_r102_nnr_bm",
+            "kohzu_ya04a_r102_rrn_bm" if name == "North Polycap" else "kohzu_ya04a_r102_nnr_bm",
+        ]
+        assert [joint["limits"] for joint in chain] == [
+            [-0.004, 0.004], [-0.005, 0.005], [-0.005, 0.005]
+        ]
+        assert chain[0]["cad_position"] == -0.003105455
+        lift_payload = inventory["attachment_overrides"]["moving"][chain[0]["stage_ref"]]
+        assert [occurrences[ref]["name"] for ref in lift_payload] == [
+            "DSG-000046527" if name == "Middle Polycap" else "DSG-000046523"
+        ]
+
+
+def test_43841_reviewed_limits_preserve_detector_and_jet_home(reviewed_43841) -> None:
+    inventory, _, stages = reviewed_43841
+    detector = inventory["motion_chains"]["Detector"][1]
+    jet_lift = inventory["motion_chains"]["Long Jet"][-1]
+    assert inventory["joint_limit_overrides"][detector] == {
         "unit": "meter",
         "limits": [-0.4, 0.0],
         "home": 0.0,
     }
-    assert _reviewed_limits(inventory, "A040", "A040", detector_stage["limits"]) == [
+    assert _reviewed_limits(
+        inventory, detector, detector, stages["micronix_vt_50l_c0014"]["limits"]
+    ) == [
         -0.4,
         0.0,
     ]
-    assert _reviewed_home(inventory, "A040", "A040") == 0.0
+    assert _reviewed_home(inventory, detector, detector) == 0.0
     # The jet lift is assembled at the bottom of its stroke, so its travel runs one way
     # from the CAD pose and home sits at that same lower endpoint.
-    assert _reviewed_limits(inventory, "A004", "A004", stages["kohzu_za05a_w101_bm"]["limits"]) == [
+    assert _reviewed_limits(
+        inventory, jet_lift, jet_lift, stages["kohzu_za05a_w101_bm"]["limits"]
+    ) == [
         0.0,
         0.008,
     ]
-    assert _reviewed_home(inventory, "A004", "A004") == 0.0
-    assert _reviewed_cad_position(inventory, "A004", "A004") == 0.0
-    assert _reviewed_cad_position(inventory, "A040", "A040") == 0.0
-    assert inventory["joint_limit_overrides"]["A048"] == {
+    assert _reviewed_home(inventory, jet_lift, jet_lift) == 0.0
+    assert _reviewed_cad_position(inventory, jet_lift, jet_lift) == 0.0
+    assert _reviewed_cad_position(inventory, detector, detector) == 0.0
+    north_rotary = inventory["motion_chains"]["North Crystal"][-2]
+    assert inventory["joint_limit_overrides"][north_rotary] == {
         "unit": "degree",
         "limits": [150, 210],
         "home": 180,

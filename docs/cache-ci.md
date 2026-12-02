@@ -11,6 +11,9 @@ preservation, independent migration, recovery, catalog bindings, cross-device
 discovery/download failures, and inventory accounting. Lifecycle/comparison tests
 and module lint are included when those feature files exist in the checked-out
 revision; the workflow explicitly reports features not yet present.
+The stage-catalog suite also runs normally, including the reviewed 43841 CAD,
+attachment, styling, motion-chain and mechanical-limit checks; these no longer
+carry the historical whole-test expected-failure exemption.
 
 CI skips Git LFS materialization and uses disposable fixture geometry. It does
 not download published geometry, rebuild real CAD, delete a workstation's caches,
@@ -23,7 +26,7 @@ For the same focused check locally, use your installed environment:
 ```bash
 uv run --extra dev --extra cad --extra drake --extra collision python -m pytest -q \
   tests/test_artifacts.py tests/test_storage.py tests/test_cad_catalog.py \
-  tests/test_cache_inventory.py
+  tests/test_cache_inventory.py tests/test_stage_catalog.py
 ```
 
 Add `tests/test_cache_lifecycle.py` and `tests/test_comparison.py` when the

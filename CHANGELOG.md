@@ -3,6 +3,19 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - restore reviewed stage-catalog regression checks
+
+- Removed the historical 43841 expected-failure exemption and split its broad
+  assertions into focused CAD identity, static geometry, optical styling,
+  catalog mechanics, attachment/connection, motion-chain, and reviewed-limit tests.
+- Replace obsolete traversal IDs and old stage counts with current reviewed
+  CAD names, payload relationships and ordered catalog mechanisms. Preserve
+  mechanical limits, component roles and imported-home checks.
+- Add the stage-catalog suite to the existing supported-Python CI gate.
+- No production code, CAD/review data, artifact identities or caches changed.
+- Validation: 32 stage-catalog tests and 208 combined artifact/storage/collision/
+  compiler/catalog/comparison tests passed with no expected failures; Ruff passed.
+
 ## Unreleased - two-side revision comparison
 
 - Added `slac-compare` / `python -m twin_lab.comparison` for exact CAD/bundle
