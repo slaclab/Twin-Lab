@@ -173,6 +173,50 @@ Keep the published archive available independently of local caches. Installed
 files and local archives remain ignored by Git; the committed reference is what
 connects source history to the saved geometry.
 
+## Inspect Local Storage Without Changing It
+
+```bash
+uv run slac-cache list
+uv run slac-cache usage
+uv run slac-cache list --json
+```
+
+The defaults inspect this checkout's `.cache/twin_lab` and `exports`. The list
+shows individual installed bundles, tessellation/decomposition groups, archive
+files, build workspaces, and unclassified legacy directories. Committed references
+identify missing bundles and provide assembly/revision labels and source URLs.
+Embedded bundle metadata supplies labels for installed experimental bundles too.
+Other worktrees are not scanned automatically. Select storage roots explicitly:
+
+```bash
+uv run slac-cache list \
+  --root ../Twin-Lab-review-old/.cache/twin_lab \
+  --root ../Twin-Lab-review-new/.cache/twin_lab \
+  --root ../Twin-Lab-review-new/exports
+```
+
+Root paths must be non-overlapping directories, not symlinks. Links within a
+store are counted but never followed. Missing roots are reported, not created.
+Unreadable files or a scan interrupted by filesystem changes cause an explicit
+error; rerun after resolving the problem.
+
+Logical bytes count regular files and symlink targets' path text, including each
+hard-link pathname. Allocated bytes use filesystem block counts, include directory
+allocation, and deduplicate hard links within each entry/root and across overall
+totals. Entry allocations may therefore sum to more than root totals, while root
+totals may sum to more than the overall total. Allocated size is `null` in JSON
+(`unavailable` in text) on platforms without block counts. These are observed
+allocations, **not guaranteed reclaimable space**, especially with shared files or
+copy-on-write storage. JSON reports raw byte counts, file counts, and link counts.
+
+This is a read-only inventory, not an integrity check or deletion plan.
+`present-unverified` does not mean a bundle is valid, backed up, safe to delete,
+or unused. Source URLs are recorded references; their availability is not checked.
+`missing`, `incomplete`, and `invalid-metadata` distinguish absent data and obvious
+manifest problems. Use `slac-artifacts verify` or the catalog's offline `verify`
+for full bundle integrity checks. No caches are fetched, rebuilt, repaired,
+moved, or deleted by either inventory command.
+
 ## Migrate a Validated Existing Cache
 
 Capture avoids tessellation and decomposition. The existing SDF build stamp must
