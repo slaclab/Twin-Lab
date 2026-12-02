@@ -287,11 +287,54 @@ uv run slac-artifacts build "$inventory" \
   --workers 2
 ```
 
-This command uses a new isolated scratch workspace for tessellation, convex
-decomposition, and SDF compilation. It never writes into an installed bundle or
-the older authoring caches. It checks for input changes during the build and
-updates the reference only after successful capture and installation. Existing
-archive filenames are never overwritten. Choose a new name for each build.
+This command uses a persistent job under
+`.cache/twin_lab/build-jobs/<full-job-id>/` in this checkout, separate from
+installed bundles and older authoring caches. The job ID includes input file
+contents and resolved paths, collision mode, requested and effective workers,
+available CPUs, CAD metadata, Python,
+platform, package versions and the Python generator sources. The inventory
+includes decomposition settings. Changing any of these selects a different job.
+Automatic worker selection may change with available memory; specify `--workers`
+consistently when retrying to avoid creating a different job.
+The archive path is not part of the job identity and must be outside the jobs
+directory.
+
+On an ordinary error or Ctrl-C, repeat the same build command to reuse completed
+work. A completed tessellation is reused after checking its files; a partial
+tessellation is restarted, not resumed per mesh. CoACD's validated per-part
+markers allow completed parts to resume; the SDF package is rebuilt. Inputs and
+generators are checked again before capture and at job completion. A detected
+change during a build taints that job and prevents its reuse even if the input is
+later restored. Keep inputs unchanged until the command exits. Changes restored
+between checks, including after an interruption, cannot be detected.
+
+List local jobs and their recorded identities and statuses:
+
+```bash
+uv run python -m twin_lab.build_workspace list
+```
+
+`active` means the exclusive job lock is held, `interrupted` means a build
+terminated without recording an outcome, and `completed` means bundle capture
+completed, not that installation or reference publication succeeded. Status is
+a point-in-time observation. An interrupted job is deliberately not reused
+automatically: orphaned CoACD workers may still be writing after the parent dies.
+First verify **all** processes from that build have exited; then acknowledge that
+fact and retry the original build:
+
+```bash
+uv run python -m twin_lab.build_workspace recover FULL_JOB_ID --confirm-stopped
+```
+
+Recovery refuses a held lock. Do not recover while old workers remain; doing so
+can corrupt the workspace. Locks require a filesystem supporting POSIX `flock`
+and cooperating processes; do not edit jobs while building. Jobs are not
+automatically evicted, and may consume substantial space. Generator identity
+does not fingerprint native libraries replaced in place under the same version
+or arbitrary environment changes: use a consistent environment. Existing
+archive filenames are never overwritten; if a failed attempt left an archive,
+choose a new name and inspect the old one separately. The reference is updated
+only after successful capture and installation.
 
 Inspect the new model, verify its contacts, publish the archive, and commit its
 reference with the reviewed CAD changes. Changing CAD or review inputs without

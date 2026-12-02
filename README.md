@@ -899,15 +899,18 @@ uv run slac-artifacts build cad/DSG-000040389/reviews/43841-stage-stack.inventor
   --archive exports/artifacts/43841-new-revision.tar.gz --workers 2
 ```
 
-Interrupting a build is safe. Every finished sub-part writes a marker, so a
-re-run resumes; only the parts in flight when you killed it are repeated.
-Because those are dispatched largest-first, they are also the most expensive
-ones, which is a good reason to let a nearly-finished build finish.
+An ordinary failure or Ctrl-C preserves completed tessellation and validated
+sub-part markers in a persistent build job; retry the same command to resume.
+After a hard kill, confirm all old workers have exited and explicitly recover
+the job before retrying. Partial tessellation restarts. See
+[build job status and recovery](docs/artifact-bundles.md#revise-cad-intentionally)
+for commands and limits.
 
 #### Caching: this cost is paid once
 
-Results are cached under `.cache/twin_lab/convex-collision/`, keyed on the
-source mesh mtime and size plus the decomposition settings (`threshold`,
+The standalone decomposition tool caches under `.cache/twin_lab/convex-collision/`;
+artifact builds instead keep their own isolated job caches. Results are keyed on the
+source mesh contents plus the decomposition settings (`threshold`,
 `max_hulls`, `seed`, and nondefault `preprocess_resolution`). Later runs start immediately, and the cache is worth
 keeping across branches.
 

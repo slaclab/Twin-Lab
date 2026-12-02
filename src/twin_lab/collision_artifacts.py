@@ -6,8 +6,10 @@ import csv
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
@@ -345,28 +347,103 @@ def build_bundle(
     inventory: Path, archive: Path, *, collision_mode: str = "convex", workers: int | None = None,
     cad_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build new CAD in an isolated workspace; failure leaves installed revisions alone."""
+    """Build new CAD in a resumable workspace, separate from installed revisions."""
+    from .build_workspace import build_job
+    from .convex_collision import _available_cpus, _default_workers
     from .sdf_compiler import compile_sdf_package
     from .stage_cad_viewer import prepare_stage_cad
 
-    CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+    inventory = inventory.resolve()
     data = yaml.safe_load(inventory.read_text(encoding="utf-8"))
     step = resolve_repo_path(data["source_step"], relative_to=inventory.parent)
     if _lfs_oid(step) is not None:
         raise ValueError("An explicit CAD build needs the STEP contents; run git lfs pull first")
-    before = inventory_inputs(inventory, collision_mode)
-    with tempfile.TemporaryDirectory(prefix="artifact-build-", dir=CACHE_ROOT) as temporary:
-        scratch = Path(temporary)
-        scene = prepare_stage_cad(inventory, rebuild=True, cache_root=scratch)
+    if archive.resolve().is_relative_to((CACHE_ROOT / "build-jobs").resolve()):
+        raise ValueError("Bundle archive must be outside build workspaces")
+    effective_workers = workers
+    if collision_mode == "convex" and not workers:
+        effective_workers = _default_workers(_available_cpus())
+
+    def identity() -> dict[str, Any]:
+        current = yaml.safe_load(inventory.read_text(encoding="utf-8"))
+        paths = {
+            key: str(resolve_repo_path(current[key], relative_to=inventory.parent).resolve())
+            for key in ("source_step", "cad_manifest", "stage_catalog", "selection_review")
+            if key in current
+        }
+        paths["supplements"] = [
+            str(resolve_repo_path(item["mesh"], relative_to=inventory.parent).resolve())
+            for item in current.get("supplemental_attachments", [])
+        ]
+        modules = Path(__file__).parent
+        try:
+            yaml_version = version("PyYAML")
+        except PackageNotFoundError:
+            yaml_version = "unavailable"
+        return {
+            "schema": "twin-lab-build-identity/v1",
+            "inventory": str(inventory),
+            "paths": paths,
+            "inputs": inventory_inputs(inventory, collision_mode),
+            "step_bytes_sha256": file_sha256(Path(paths["source_step"])),
+            "settings": {
+                "collision_mode": collision_mode, "workers": workers,
+                "effective_workers": effective_workers,
+                "available_cpus": _available_cpus() if collision_mode == "convex" else None,
+            },
+            "cad_metadata": cad_metadata,
+            "generators": _generator_versions(),
+            "python": sys.version,
+            "platform": platform.platform(),
+            "pyyaml": yaml_version,
+            "modules": {path.name: file_sha256(path) for path in sorted(modules.glob("*.py"))},
+        }
+
+    before = identity()
+    with build_job(CACHE_ROOT / "build-jobs", before, identity) as job:
+        scratch = job / "work"
+        scratch.mkdir(exist_ok=True)
+        stage = scratch / "stage-cad"
+        checkpoint = job / "tessellation.json"
+
+        def stage_files() -> dict[str, str]:
+            return {
+                path.relative_to(stage).as_posix(): file_sha256(path)
+                for path in sorted(stage.rglob("*")) if path.is_file()
+            }
+
+        scene = None
+        if checkpoint.is_file():
+            try:
+                saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+                candidate = (stage / saved["scene"]).resolve()
+                if (
+                    candidate.is_relative_to(stage.resolve()) and candidate.is_file()
+                    and saved["files"] == stage_files()
+                ):
+                    scene = candidate
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        if scene is None:
+            checkpoint.unlink(missing_ok=True)
+            scene = prepare_stage_cad(inventory, rebuild=True, cache_root=scratch)
+            saved = {"scene": scene.relative_to(stage).as_posix(), "files": stage_files()}
+            pending = job / "tessellation.json.new"
+            pending.write_text(json.dumps(saved, sort_keys=True), encoding="utf-8")
+            os.replace(pending, checkpoint)
         decomposition = scratch / "convex-collision" / scene.parent.name
         package = scratch / "package"
+        if package.exists():
+            shutil.rmtree(package)
         compile_sdf_package(
             scene, package, include_collisions=True, collision_mode=collision_mode,
-            neutral_visuals=True, decomposition_workers=workers,
+            neutral_visuals=True, decomposition_workers=effective_workers,
             decomposition_dir=decomposition, archive=False,
         )
-        if inventory_inputs(inventory, collision_mode) != before:
-            raise ValueError("CAD review changed during the build; no reference was updated")
+        if identity() != before:
+            raise ValueError(
+                "CAD review or generator changed during the build; no reference updated"
+            )
         return capture_bundle(
             inventory, package, scene, decomposition, archive, collision_mode=collision_mode,
             cad_metadata=cad_metadata,
@@ -485,7 +562,7 @@ def main() -> None:
         print(f"Artifact reference: {selected}")
         if not args.url:
             print("Local reference only. Publish the archive before sharing this reference.")
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"Artifacts: {error}\n")
 
 

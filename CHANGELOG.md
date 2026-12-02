@@ -3,6 +3,14 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - resumable artifact builds
+
+- Keep isolated build jobs keyed by reviewed inputs, settings, and generator identity;
+  reuse completed tessellation and validated CoACD part checkpoints on retry.
+- Refuse concurrent builds of the same job and require explicit recovery after an
+  unclean interruption; list local job status with `python -m twin_lab.build_workspace`.
+- Keep immutable installations separate; jobs are retained without automatic eviction.
+
 ## Unreleased - durable artifact storage
 
 - Added configurable per-user storage outside the checkout, shared by compatible
