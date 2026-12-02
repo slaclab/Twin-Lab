@@ -90,6 +90,9 @@ Inspect local storage with `uv run slac-cache list` or get totals with
 or delete geometry. See [local storage reporting](docs/artifact-bundles.md#inspect-local-storage-without-changing-it)
 for JSON output, alternate storage roots, and the meaning of allocated sizes.
 Use [the change log](CHANGELOG.md) to follow workflow updates.
+For intentional space reclamation, see the [protected cache-cleanup workflow](docs/cache-cleanup.md):
+pin important bundles, inspect a read-only plan, quarantine/undo first, and purge
+only a selected installation with independently verified local recovery data.
 
 ### Access from another device
 

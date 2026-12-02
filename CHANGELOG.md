@@ -3,6 +3,20 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - protected selective cache cleanup
+
+- Added explicit `slac-cache plan`, `pin`/`unpin`, `quarantine`/`undo`, and
+  confirmed `purge` for durable installed bundles only.
+- Pins and compatible viewer-lifetime shared filesystem locks prevent cleanup;
+  exclusive lifecycle locks serialize moves and removal.
+- Quarantine preserves bytes/permissions and reports its storage separately.
+  Purge requires a fresh complete verification of a retained local recovery
+  archive and leaves that archive/reference intact.
+- No automatic eviction, archive/mutable-cache deletion, or workstation-cache
+  deletion during validation. See [commands and safety boundaries](docs/cache-cleanup.md).
+- Validation: 78 focused tests and Ruff passed; cross-process lock and failed-move
+  cases passed. The real baseline was inspected with read-only `plan` only.
+
 ## Unreleased - durable artifact storage
 
 - Added configurable per-user storage outside the checkout, shared by compatible
