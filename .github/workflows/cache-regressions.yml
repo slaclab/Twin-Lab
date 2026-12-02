@@ -1,0 +1,73 @@
+name: Cache and artifact regressions
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-regressions-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    env:
+      GIT_LFS_SKIP_SMUDGE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - name: Install locked test dependencies
+        run: uv sync --frozen --extra dev --extra cad --extra drake --extra collision
+      - name: Check shared cache and artifact lint
+        run: >-
+          uv run --no-sync ruff check
+          src/twin_lab/artifacts.py src/twin_lab/storage.py src/twin_lab/paths.py
+          src/twin_lab/cache_inventory.py src/twin_lab/cad_catalog.py
+          src/twin_lab/collision_artifacts.py
+          tests/test_artifacts.py tests/test_storage.py
+          tests/test_cache_inventory.py tests/test_cad_catalog.py
+      - name: Test preservation, integrity, and cross-device failures
+        shell: bash
+        env:
+          TWIN_LAB_STORAGE_ROOT: ${{ runner.temp }}/twin-lab-storage
+        run: |
+          tests=(
+            tests/test_artifacts.py
+            tests/test_storage.py
+            tests/test_cad_catalog.py
+            tests/test_cache_inventory.py
+          )
+          lint=()
+          for feature in build_workspace cache_lifecycle comparison; do
+            if [[ -f "src/twin_lab/${feature}.py" ]]; then
+              lint+=("src/twin_lab/${feature}.py")
+            fi
+            if [[ -f "tests/test_${feature}.py" ]]; then
+              tests+=("tests/test_${feature}.py")
+              lint+=("tests/test_${feature}.py")
+            else
+              echo "Feature test not present in this revision: ${feature}"
+            fi
+          done
+          if (( ${#lint[@]} )); then
+            uv run --no-sync ruff check "${lint[@]}"
+          fi
+          uv run --no-sync python -m pytest -q "${tests[@]}"

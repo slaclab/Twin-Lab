@@ -1,6 +1,8 @@
 # Documentation
 
 - [Change log](../CHANGELOG.md): chronological workflow updates and PR references.
+- [Cache regression automation](cache-ci.md): scoped CI coverage, isolated fixture
+  storage, supported-runtime matrix, and local validation.
 - [Durable storage](storage.md): preserve installed bundles outside checkouts,
   migrate without deleting originals, and restore from local recovery archives.
 - [Intentional cache cleanup](cache-cleanup.md): pin, inspect, quarantine/undo,

@@ -17,6 +17,27 @@ Entries do not replace the commit history or PR validation records.
 - Validation: 78 focused tests and Ruff passed; cross-process lock and failed-move
   cases passed. The real baseline was inspected with read-only `plan` only.
 
+## Unreleased - resumable artifact builds
+
+- Keep isolated build jobs keyed by reviewed inputs, settings, and generator identity;
+  reuse completed tessellation and validated CoACD part checkpoints on retry.
+- Store new local-only jobs under the configured external storage root; preserve
+  older checkout-local jobs without migrating or deleting them.
+- Refuse concurrent builds of the same job and require explicit recovery after an
+  unclean interruption; list local job status with `python -m twin_lab.build_workspace`.
+- Keep immutable installations separate; jobs are retained without automatic eviction.
+
+## Unreleased - cache regression automation
+
+- Added a scoped GitHub Actions preservation/integrity regression gate for PRs
+  and feature/main pushes across the existing Python 3.12-3.14 support range.
+- Use locked dependencies, SHA-pinned actions, read-only permissions, skipped
+  LFS downloads, and isolated runner storage; no real geometry generation or uploads.
+- Include lifecycle/comparison tests when those feature files exist.
+- See [coverage, limits, and local checks](docs/cache-ci.md). Hosted results must
+  be checked before treating the matrix as validated.
+- Local validation: 69 tests, selected Ruff checks, and actionlint 1.7.12 passed.
+
 ## Unreleased - durable artifact storage
 
 - Added configurable per-user storage outside the checkout, shared by compatible
