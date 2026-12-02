@@ -56,8 +56,11 @@ The inventory's committed `43841-stage-stack.artifacts.json` reference selects
 the exact bundle and its download URL. Startup downloads missing files, checks
 their SHA-256 hashes, and loads the saved SDF, meshes, hulls, stage catalog,
 reviewed joint definitions, and STEP snapshot. No manual cache-file selection is
-needed. Installed bundles live under `.cache/twin_lab/artifacts/<bundle-id>/`
-and are read-only; another revision does not overwrite them.
+needed. New installations live in the per-user durable store
+(`~/.local/share/twin-lab/artifacts/<bundle-id>/` by default) and are read-only;
+another revision does not overwrite them. Existing checkout-local installations
+remain usable. See [durable storage](docs/storage.md) for configuration, explicit
+migration, and retained recovery archives.
 
 The browser opens at **http://localhost:7000**. Allow roughly 60-90 seconds for
 Drake to load the geometry after downloading; the canvas can be blank until the
@@ -86,6 +89,28 @@ Inspect local storage with `uv run slac-cache list` or get totals with
 `uv run slac-cache usage`. Both are read-only: they do not fetch, rebuild, verify,
 or delete geometry. See [local storage reporting](docs/artifact-bundles.md#inspect-local-storage-without-changing-it)
 for JSON output, alternate storage roots, and the meaning of allocated sizes.
+Use [the change log](CHANGELOG.md) to follow workflow updates.
+
+### Access from another device
+
+The durable store belongs to the local OS user; GitHub login does not synchronize
+it. Published bundles are downloadable on any supported device with access to
+their source and the matching repository revision:
+
+```bash
+uv run slac-cache availability
+uv run slac-cache fetch BUNDLE_ID
+uv run slac-cache check-remote BUNDLE_ID
+```
+
+`availability` distinguishes remote references from local-only data without
+networking. `fetch` prepares an exact published bundle for this device.
+`check-remote` independently downloads and verifies all files in a temporary
+store, so a local cache cannot mask a broken release link; it does not retain an
+offline installation. Run the offline preflight above before relying on a device.
+Experiments and recovery archives remain local. See
+[cross-device readiness](docs/storage.md#cross-device-access-and-readiness) and the
+[author/recipient publication checklists](docs/artifact-bundles.md#publish-to-github-releases).
 
 ### Select another saved CAD revision
 

@@ -1,19 +1,30 @@
-"""Read-only inventory of local geometry caches, artifacts, and exports."""
+"""Inspect local geometry storage or explicitly preserve and restore a bundle."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import stat
+import tempfile
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .artifacts import BUNDLE_SCHEMA, MANIFEST_NAME, _identity, _validate_reference
-from .paths import CACHE_ROOT, EXPORT_ROOT, REPOSITORY_ROOT
+from .artifacts import (
+    BUNDLE_SCHEMA,
+    MANIFEST_NAME,
+    _identity,
+    _validate_reference,
+    install_bundle,
+    reference_access,
+)
+from .paths import CACHE_ROOT, EXPORT_ROOT, REPOSITORY_ROOT, storage_root
 
 GROUPS = {
     "artifacts": "artifact",
+    "archives": "archive",
     "stage-cad": "tessellation",
     "convex-collision": "decomposition",
     "motion": "motion",
@@ -84,6 +95,144 @@ def _references(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
     return references
 
 
+def _saved_references(root: Path) -> dict[str, list[dict[str, Any]]]:
+    references: dict[str, list[dict[str, Any]]] = {}
+    for path in sorted((root / "references").glob("*.json")):
+        reference = _read_object(path)
+        _validate_reference(reference)
+        references.setdefault(reference["bundle_id"], []).append(reference)
+    return references
+
+
+def _source_metadata(references: list[dict[str, Any]]) -> dict[str, Any]:
+    remote = sorted({
+        reference["url"]
+        for reference in references
+        if reference_access(reference) == "remote-reference-unchecked"
+    })
+    local = sorted({
+        reference["url"]
+        for reference in references
+        if reference_access(reference) == "local-only"
+    })
+    return {
+        "remote_status": (
+            "remote-reference-unchecked" if remote else ("local-only" if local else "unknown")
+        ),
+        "remote_urls": remote,
+        "local_urls": local,
+    }
+
+
+def availability(
+    root: Path,
+    legacy_store: Path,
+    *,
+    repo_root: Path = REPOSITORY_ROOT,
+) -> dict[str, Any]:
+    """List bundle sources even on a device with no local cache directories."""
+    published = _references(repo_root)
+    saved = _saved_references(root)
+    bundle_ids = published.keys() | saved.keys()
+    stores = list(dict.fromkeys([root / "artifacts", legacy_store]))
+    for store in stores:
+        if store.is_symlink():
+            raise ValueError(f"Artifact store must not be a symlink: {store}")
+        if store.exists():
+            bundle_ids.update(
+                path.name for path in store.iterdir()
+                if re.fullmatch(r"[a-f0-9]{64}", path.name)
+            )
+    entries = []
+    for bundle_id in sorted(bundle_ids):
+        known = published.get(bundle_id, []) + saved.get(bundle_id, [])
+        sources = _source_metadata(published.get(bundle_id, []))
+        if bundle_id not in published and bundle_id in saved:
+            sources["remote_status"] = "local-only"
+        installed = [
+            str(store / bundle_id)
+            for store in stores
+            if (store / bundle_id).is_dir() and not (store / bundle_id).is_symlink()
+        ]
+        archives = sorted({
+            str(root / "archives" / f"{reference['sha256']}.tar.gz")
+            for reference in known
+            if (root / "archives" / f"{reference['sha256']}.tar.gz").is_file()
+            and not (root / "archives" / f"{reference['sha256']}.tar.gz").is_symlink()
+        })
+        entries.append({
+            **_artifact_metadata(
+                Path(installed[0]) if installed else root / "artifacts" / bundle_id,
+                {bundle_id: known},
+                missing=not installed,
+            ),
+            **sources,
+            "repository_reference": bundle_id in published,
+            "installed_paths": installed,
+            "retained_archives": archives,
+            "local_status": "present-unverified" if installed else "missing",
+            "fetch_command": (
+                f"slac-cache fetch {bundle_id}"
+                if any(reference_access(reference) == "remote-reference-unchecked"
+                       for reference in published.get(bundle_id, []))
+                else None
+            ),
+        })
+    return {"schema": "twin-lab-cache-availability/v1", "bundles": entries}
+
+
+def _published_reference(bundle_id: str, repo_root: Path) -> dict[str, Any]:
+    if re.fullmatch(r"[a-f0-9]{64}", bundle_id) is None:
+        raise ValueError("Fetch requires an exact 64-character bundle ID")
+    choices = [
+        reference for reference in _references(repo_root).get(bundle_id, [])
+        if reference_access(reference) == "remote-reference-unchecked"
+    ]
+    if not choices:
+        raise ValueError(
+            f"No remote repository reference for {bundle_id}. "
+            "This bundle is local-only or unregistered; ask its author for a published "
+            "bundle and commit its reference. Local recovery data is not synchronized."
+        )
+    reference = sorted(choices, key=lambda item: item["url"])[0]
+    if any(item.get("inputs") != reference.get("inputs") for item in choices):
+        raise ValueError("Conflicting published bundle inputs; repair the repository references")
+    return reference
+
+
+def fetch_published_bundle(bundle_id: str, *, repo_root: Path = REPOSITORY_ROOT) -> Path:
+    """Prepare an exact remotely referenced bundle; never generate geometry."""
+    from .storage import resolve_bundle
+
+    return resolve_bundle(
+        _published_reference(bundle_id, repo_root), legacy_store=CACHE_ROOT / "artifacts"
+    )
+
+
+def check_remote_bundle(bundle_id: str, *, repo_root: Path = REPOSITORY_ROOT) -> dict[str, Any]:
+    """Test a fresh download without reusing or modifying any local cache."""
+    reference = _published_reference(bundle_id, repo_root)
+    with tempfile.TemporaryDirectory(prefix="twinlab-remote-check-") as temporary:
+        staging = Path(temporary)
+        try:
+            installed = install_bundle(reference, staging / "artifacts")
+            manifest = _read_object(installed / MANIFEST_NAME)
+        finally:
+            # Only this disposable check's directories need to permit cleanup.
+            for path in staging.rglob("*"):
+                if path.is_dir() and not path.is_symlink():
+                    path.chmod(0o700)
+    return {
+        "schema": "twin-lab-remote-check/v1",
+        "bundle_id": bundle_id,
+        "url": reference["url"],
+        "archive_sha256": reference["sha256"],
+        "payload_file_count": len(manifest["files"]),
+        "remote_status": "verified-this-run",
+        "checked_at": datetime.now(UTC).isoformat(),
+    }
+
+
 def _artifact_metadata(
     path: Path,
     references: dict[str, list[dict[str, Any]]],
@@ -103,6 +252,7 @@ def _artifact_metadata(
         "source_urls": sorted(
             {reference["url"] for reference in known if isinstance(reference.get("url"), str)}
         ),
+        **_source_metadata(known),
         "notes": [],
     }
     if missing:
@@ -149,6 +299,10 @@ def inventory(
             raise ValueError(f"Storage roots must not duplicate or overlap: {root}")
         selected.append(resolved)
     references = _references(repo_root)
+    for root in selected:
+        parent = root.parent if root.name in ("artifacts", "archives") else root
+        for bundle_id, saved in _saved_references(parent).items():
+            references.setdefault(bundle_id, []).extend(saved)
     total = Usage()
     seen: set[tuple[int, int]] = set()
     reports = []
@@ -175,8 +329,12 @@ def inventory(
         _record(total, facts, seen)
         children = sorted(root.iterdir())
         groups: list[tuple[Path, str, bool]] = []
-        if root.name == "artifacts":
-            kind = "archive" if root.parent.name == "exports" else "artifact"
+        if root.name in ("artifacts", "archives"):
+            kind = (
+                "archive"
+                if root.name == "archives" or root.parent.name == "exports"
+                else "artifact"
+            )
             groups.append((root, kind, False))
         else:
             for child in children:
@@ -194,9 +352,9 @@ def inventory(
                         else ("archive" if child.name.endswith(".tar.gz") else "unclassified")
                     )
                     entries.append(_entry(child, kind, references, counters))
-            if root.name == "twin_lab" and not any(
-                group[0].name == "artifacts" for group in groups
-            ):
+            if (
+                root.name in ("twin_lab", "twin-lab") or (root / "references").is_dir()
+            ) and not any(group[0].name == "artifacts" for group in groups):
                 artifact_path = root / "artifacts"
                 if not artifact_path.exists() and not artifact_path.is_symlink():
                     groups.append((artifact_path, "artifact", False))
@@ -237,7 +395,9 @@ def _entry(
     counters: list[tuple[Usage, set[tuple[int, int]]]],
 ) -> dict[str, Any]:
     usage = _measure(path, counters)
-    if kind == "artifact" and path.name.startswith(".install-"):
+    if kind == "archive" and path.name.startswith(".archive-"):
+        kind = "archive-workspace"
+    elif kind == "artifact" and path.name.startswith(".install-"):
         kind = "install-workspace"
     elif kind == "artifact" and not path.is_dir():
         kind = "archive" if path.name.endswith(".tar.gz") else "unclassified"
@@ -250,6 +410,7 @@ def _entry(
             "assembly": None,
             "revision_id": None,
             "source_urls": [],
+            **_source_metadata([]),
             "notes": [],
         }
     )
@@ -278,14 +439,106 @@ def main() -> None:
             "--root",
             type=Path,
             action="append",
-            help="Storage root to scan; repeat for multiple roots. Defaults to caches and exports.",
+            help="Storage root to scan; repeat. Defaults to durable storage, caches and exports.",
         )
         command.add_argument(
             "--json", action="store_true", help="Print machine-readable byte counts"
         )
+    migrate = commands.add_parser(
+        "migrate", help="Copy one verified bundle; never delete its source"
+    )
+    migrate.add_argument("bundle_id", help="Exact bundle ID from slac-cache list")
+    migrate.add_argument(
+        "--source",
+        type=Path,
+        default=CACHE_ROOT / "artifacts",
+        help="Existing installed-artifact store; defaults to this checkout's store",
+    )
+    migrate.add_argument("--json", action="store_true")
+    restore = commands.add_parser(
+        "restore", help="Restore a missing bundle from retained local data"
+    )
+    restore.add_argument("bundle_id", help="Exact bundle ID with a saved recovery reference")
+    restore.add_argument("--json", action="store_true")
+    available = commands.add_parser(
+        "availability", help="Distinguish remote repository references from local-only bundles"
+    )
+    available.add_argument("--json", action="store_true")
+    fetch = commands.add_parser(
+        "fetch", help="Download and verify an exact published bundle for this device"
+    )
+    fetch.add_argument("bundle_id")
+    fetch.add_argument("--json", action="store_true")
+    check = commands.add_parser(
+        "check-remote", help="Test a fresh download and every file; does not reuse local caches"
+    )
+    check.add_argument("bundle_id")
+    check.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
-        report = inventory(args.root if args.root is not None else [CACHE_ROOT, EXPORT_ROOT])
+        if args.command == "check-remote":
+            result = check_remote_bundle(args.bundle_id)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Verified fresh remote download: {result['bundle_id']}")
+                print(f"Source: {result['url']}")
+                print(f"Payload files verified: {result['payload_file_count']}")
+                print(f"Checked at: {result['checked_at']}")
+                print("Point-in-time check; run fetch to retain an offline copy on this device.")
+            return
+        if args.command == "availability":
+            report = availability(storage_root(), CACHE_ROOT / "artifacts")
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                for bundle in report["bundles"]:
+                    print(
+                        f"{bundle['bundle_id']} | {bundle['assembly'] or 'unknown'} | "
+                        f"{bundle['remote_status']} | local: {bundle['local_status']}"
+                    )
+                    if bundle["fetch_command"]:
+                        print(f"  Prepare this device: {bundle['fetch_command']}")
+                    else:
+                        print("  Not remotely selectable from this checkout; contact the author.")
+                print(
+                    "Read-only: remote reachability/access and local contents are not verified. "
+                    "Local recovery archives do not synchronize between devices. "
+                    "Fetch while online, then verify the intended viewer offline."
+                )
+            return
+        if args.command == "fetch":
+            installed = fetch_published_bundle(args.bundle_id)
+            if args.json:
+                print(json.dumps({"bundle_id": args.bundle_id, "installed": str(installed)}))
+            else:
+                print(f"Verified installation: {installed}")
+                print("Existing local data may be reused; remote availability is not certified.")
+            return
+        if args.command == "migrate":
+            from .storage import migrate_bundle
+
+            result = migrate_bundle(args.bundle_id, args.source)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Verified durable installation: {result['installed']}")
+                print(f"Retained recovery archive: {result['archive']}")
+                print(f"Saved recovery reference: {result['reference']}")
+                print(f"Source preserved: {result['source']}")
+            return
+        if args.command == "restore":
+            from .storage import restore_bundle
+
+            installed = restore_bundle(args.bundle_id)
+            if args.json:
+                print(json.dumps({"bundle_id": args.bundle_id, "installed": str(installed)}))
+            else:
+                print(f"Verified local restoration: {installed}")
+            return
+        report = inventory(
+            args.root if args.root is not None else [storage_root(), CACHE_ROOT, EXPORT_ROOT]
+        )
     except (OSError, ValueError) as error:
         parser.exit(2, f"Cache inventory: {error}\n")
     if args.json:
@@ -322,6 +575,8 @@ def main() -> None:
                         print(f"    {label}: {value}")
                 for url in entry["source_urls"]:
                     print(f"    Reference URL (availability not checked): {url}")
+                if entry["kind"] == "artifact":
+                    print(f"    Cross-device source: {entry['remote_status']}")
                 for note in entry["notes"]:
                     print(f"    WARNING: {note}")
     totals = report["totals"]

@@ -1,11 +1,18 @@
+import io
 import json
 import os
 from pathlib import Path
 
 import pytest
 
-from twin_lab.artifacts import create_bundle, install_bundle
-from twin_lab.cache_inventory import inventory, main
+from twin_lab.artifacts import create_bundle, install_bundle, reference_access, verify_bundle
+from twin_lab.cache_inventory import (
+    availability,
+    check_remote_bundle,
+    fetch_published_bundle,
+    inventory,
+    main,
+)
 
 
 def _bundle(tmp_path):
@@ -181,3 +188,183 @@ def test_cli_json_shapes_and_scan_errors_are_explicit(tmp_path, monkeypatch, cap
         main()
     assert error.value.code == 2
     assert "cannot read saved geometry" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://github.com/owner/repo/releases/download/tag/bundle.tar.gz",
+     "remote-reference-unchecked"),
+    ("file:///other-workstation/bundle.tar.gz", "local-only"),
+    ("https://127.0.0.2/bundle.tar.gz", "local-only"),
+    ("https://[::1]/bundle.tar.gz", "local-only"),
+    ("https://localhost./bundle.tar.gz", "local-only"),
+    ("http://example.com/bundle.tar.gz", "unknown"),
+    (None, "unknown"),
+])
+def test_source_labels_do_not_confuse_local_urls_with_cross_device_access(url, expected):
+    assert reference_access({"url": url}) == expected
+
+
+def _remote_reference(repo, reference):
+    remote = {**reference, "url": "https://example.com/published.tar.gz"}
+    selected = repo / "cad/revisions/revision-abc/bundles/saved.json"
+    selected.write_text(json.dumps({"reference": remote}))
+    return remote
+
+
+def test_availability_on_empty_device_lists_sources_without_network_or_creating_storage(
+    tmp_path, monkeypatch,
+):
+    repo, reference = _bundle(tmp_path)
+    remote = _remote_reference(repo, reference)
+    local = {**reference, "bundle_id": "a" * 64}
+    (repo / "cad/local.artifacts.json").write_text(json.dumps(local))
+    root = tmp_path / "durable"
+    legacy = tmp_path / "legacy"
+
+    def no_network(*args, **kwargs):
+        pytest.fail("Read-only availability must not access the network")
+
+    monkeypatch.setattr("urllib.request.urlopen", no_network)
+    bundles = {
+        entry["bundle_id"]: entry
+        for entry in availability(root, legacy, repo_root=repo)["bundles"]
+    }
+    assert bundles[reference["bundle_id"]]["remote_status"] == "remote-reference-unchecked"
+    assert bundles[reference["bundle_id"]]["remote_urls"] == [remote["url"]]
+    assert bundles[reference["bundle_id"]]["fetch_command"] == (
+        f"slac-cache fetch {reference['bundle_id']}"
+    )
+    assert bundles["a" * 64]["remote_status"] == "local-only"
+    assert bundles["a" * 64]["fetch_command"] is None
+    assert all(entry["local_status"] == "missing" for entry in bundles.values())
+    assert not root.exists()
+    assert not legacy.exists()
+
+
+def test_local_recovery_does_not_mask_published_source_or_imply_synchronization(tmp_path):
+    repo, reference = _bundle(tmp_path)
+    remote = _remote_reference(repo, reference)
+    root = tmp_path / "durable"
+    installed = install_bundle(reference, root / "artifacts")
+    (root / "references").mkdir()
+    (root / "references/saved.json").write_text(json.dumps(reference))
+    report = availability(root, tmp_path / "legacy", repo_root=repo)["bundles"][0]
+    assert report["remote_status"] == "remote-reference-unchecked"
+    assert report["installed_paths"] == [str(installed)]
+    assert report["local_status"] == "present-unverified"
+    entry = inventory([root], repo_root=repo)["roots"][0]["entries"]
+    artifact = next(item for item in entry if item["kind"] == "artifact")
+    assert artifact["remote_urls"] == [remote["url"]]
+    assert artifact["local_urls"] == [reference["url"]]
+    local_report = availability(root, tmp_path / "legacy", repo_root=tmp_path / "empty-repo")
+    assert local_report["bundles"][0]["remote_status"] == "local-only"
+    assert local_report["bundles"][0]["fetch_command"] is None
+    assert local_report["bundles"][0]["repository_reference"] is False
+
+
+def test_published_fetch_prepares_empty_device_and_retains_verified_offline_data(
+    tmp_path, monkeypatch,
+):
+    import twin_lab.cache_inventory as module
+
+    repo, reference = _bundle(tmp_path)
+    remote = _remote_reference(repo, reference)
+    root = tmp_path / "durable"
+    monkeypatch.setenv("TWIN_LAB_STORAGE_ROOT", str(root))
+    monkeypatch.setattr(module, "CACHE_ROOT", tmp_path / "empty-cache")
+    requested = []
+
+    def download(url, **kwargs):
+        requested.append(url)
+        return io.BytesIO((tmp_path / "bundle.tar.gz").read_bytes())
+
+    monkeypatch.setattr("urllib.request.urlopen", download)
+    installed = fetch_published_bundle(reference["bundle_id"], repo_root=repo)
+    assert requested == [remote["url"]]
+    assert installed == root / "artifacts" / reference["bundle_id"]
+    assert verify_bundle(installed, remote)
+    assert (root / "archives" / f"{reference['sha256']}.tar.gz").is_file()
+    assert (root / "references" / f"{reference['bundle_id']}.json").is_file()
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: pytest.fail("offline"))
+    assert install_bundle(remote, root / "artifacts", offline=True) == installed
+
+
+def test_remote_check_ignores_existing_cache_and_cleans_temporary_verified_copy(
+    tmp_path, monkeypatch,
+):
+    repo, reference = _bundle(tmp_path)
+    remote = _remote_reference(repo, reference)
+    root = tmp_path / "durable"
+    monkeypatch.setenv("TWIN_LAB_STORAGE_ROOT", str(root))
+    existing = install_bundle(reference, root / "artifacts")
+    before = (existing / "mesh.obj").stat()
+    requested = []
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    def download(url, **kwargs):
+        requested.append(url)
+        return io.BytesIO((tmp_path / "bundle.tar.gz").read_bytes())
+
+    monkeypatch.setattr("urllib.request.urlopen", download)
+    result = check_remote_bundle(reference["bundle_id"], repo_root=repo)
+    assert result["remote_status"] == "verified-this-run"
+    assert result["payload_file_count"] == 1
+    assert result["archive_sha256"] == reference["sha256"]
+    assert requested == [remote["url"]]
+    assert before == (existing / "mesh.obj").stat()
+    assert not list(tmp_path.glob("twinlab-remote-check-*"))
+
+
+def test_local_only_fetch_and_failed_remote_checks_stop_without_rebuilding_or_changing_cache(
+    tmp_path, monkeypatch,
+):
+    from urllib.error import HTTPError
+
+    repo, reference = _bundle(tmp_path)
+    root = tmp_path / "durable"
+    monkeypatch.setenv("TWIN_LAB_STORAGE_ROOT", str(root))
+    with pytest.raises(ValueError, match="No remote repository reference"):
+        fetch_published_bundle(reference["bundle_id"], repo_root=repo)
+    remote = _remote_reference(repo, reference)
+
+    def unavailable(url, **kwargs):
+        raise HTTPError(url, 404, "Missing published asset", None, None)
+
+    monkeypatch.setattr("urllib.request.urlopen", unavailable)
+    with pytest.raises(HTTPError, match="Missing published asset"):
+        check_remote_bundle(reference["bundle_id"], repo_root=repo)
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: io.BytesIO(b"corrupt"))
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        check_remote_bundle(remote["bundle_id"], repo_root=repo)
+    assert not root.exists()
+
+
+def test_cross_device_cli_discovery_fetch_check_and_failure_are_explicit(
+    tmp_path, monkeypatch, capsys,
+):
+    import twin_lab.cache_inventory as module
+
+    repo, reference = _bundle(tmp_path)
+    remote = _remote_reference(repo, reference)
+    monkeypatch.setenv("TWIN_LAB_STORAGE_ROOT", str(tmp_path / "durable"))
+    monkeypatch.setattr(module, "CACHE_ROOT", tmp_path / "empty-cache")
+    monkeypatch.setattr(module, "_references", lambda repo_root: {remote["bundle_id"]: [remote]})
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *args, **kwargs: io.BytesIO((tmp_path / "bundle.tar.gz").read_bytes()),
+    )
+    monkeypatch.setattr("sys.argv", ["slac-cache", "availability", "--json"])
+    main()
+    report = json.loads(capsys.readouterr().out)
+    assert report["schema"] == "twin-lab-cache-availability/v1"
+    assert report["bundles"][0]["local_status"] == "missing"
+    for command in ("fetch", "check-remote"):
+        monkeypatch.setattr("sys.argv", ["slac-cache", command, remote["bundle_id"], "--json"])
+        main()
+        result = json.loads(capsys.readouterr().out)
+        assert result["bundle_id"] == remote["bundle_id"]
+    monkeypatch.setattr("sys.argv", ["slac-cache", "fetch", "a" * 64])
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert "Local recovery data is not synchronized" in capsys.readouterr().err
