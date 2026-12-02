@@ -28,6 +28,7 @@ from twin_lab.collision_viewer import (
     SliderJoint,
     _CollisionWorker,
     _Highlighter,
+    _KinematicView,
     _offender_labels,
     _set_offender_readout,
     _set_readout,
@@ -481,7 +482,7 @@ def test_empty_clearance_report_reads_as_clear():
 def test_collision_worker_discards_old_pose_results_and_keeps_only_one_query(monkeypatch):
     from twin_lab import collision_viewer
 
-    context = SimpleNamespace(Clone=lambda: object())
+    context = SimpleNamespace(Clone=lambda: pytest.fail("worker must not clone query state"))
     model = SimpleNamespace(context=context)
     submitted = []
 
@@ -499,7 +500,7 @@ def test_collision_worker_discards_old_pose_results_and_keeps_only_one_query(mon
 
     monkeypatch.setattr(collision_viewer, "ThreadPoolExecutor", Executor)
     worker = _CollisionWorker(model)
-    assert worker._model.context is not model.context
+    assert worker._model is model
     positions = {"lift": 0.0}
     worker.submit("old", positions, warn_m=0.0)
     positions["lift"] = 0.1
@@ -554,10 +555,16 @@ def test_collision_accuracy_toggle_is_available_when_supported_and_defaults_off(
     monkeypatch.setattr(pydrake.geometry, "Meshcat", lambda params: meshcat)
     monkeypatch.setattr(meshcat_ui, "patch_meshcat_page", lambda: None)
     monkeypatch.setattr(meshcat_ui, "announce_viewer", lambda *args: None)
-    monkeypatch.setattr(scene, "load_scene", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        scene, "load_scene",
+        lambda *args, **kwargs: SimpleNamespace(
+            diagram=SimpleNamespace(ForcedPublish=lambda context: None)
+        ),
+    )
     monkeypatch.setattr(collision_viewer, "CollisionModel", lambda *args: model)
     monkeypatch.setattr(collision_viewer, "read_joint_metadata", lambda package: [])
     monkeypatch.setattr(collision_viewer, "_Highlighter", lambda *args: None)
+    monkeypatch.setattr(collision_viewer, "_KinematicView", lambda *args: None)
     monkeypatch.setattr(collision_viewer, "_proximity_geometry_count", lambda model: 0)
 
     collision_viewer.run_collision_viewer(tmp_path)
@@ -590,7 +597,7 @@ def test_collision_worker_only_refines_when_accuracy_is_enabled():
             key = ((), 0.0, enabled)
             worker.submit(key, {}, warn_m=0.0, verify=enabled, with_mesh=True)
             worker._future.result(timeout=5)
-            report, _, _ = worker.poll(key)
+            report, _, _, _ = worker.poll(key)
             assert report is (checked if enabled else raw)
         assert calls == [(raw, {"limit": OFFENDER_LIMIT, "with_mesh": True})]
     finally:
@@ -696,7 +703,7 @@ def test_the_environment_stays_checked_against_a_stages_first_moving_link(tmp_pa
     assert live.CollisionFiltered(moving, ids["a010_fixed_0_p001_collision"])
 
 
-def test_background_collision_query_uses_private_context_with_reviewed_filters(tmp_path):
+def test_background_collision_query_owns_full_context_and_preserves_reviewed_filters(tmp_path):
     from pydrake.geometry import Role
 
     from twin_lab.collision import CollisionModel
@@ -705,15 +712,20 @@ def test_background_collision_query_uses_private_context_with_reviewed_filters(t
     path = tmp_path / "rig.sdf"
     path.write_text(ANCHORED_ENVIRONMENT_SDF, encoding="utf-8")
     model = CollisionModel(load_scene(path))
+    model.set_positions({"stack_a010_motion": 0.25})
+    expected = model.report(warn_m=1.0)
+    model.set_positions({"stack_a010_motion": 0.0})
+    view = _KinematicView(model)
     worker = _CollisionWorker(model)
     try:
         worker.submit("moved", {"stack_a010_motion": 0.25}, warn_m=1.0)
         worker._future.result(timeout=10)
-        report, _, elapsed = worker.poll("moved")
+        report, _, elapsed, _ = worker.poll("moved")
         assert report.clearances
+        assert report == expected
         assert elapsed >= 0.0
         plant = model.scene.plant
-        assert plant.GetPositions(plant.GetMyContextFromRoot(model.context))[0] == 0.0
+        assert plant.GetPositions(view._context)[0] == 0.0
         assert plant.GetPositions(plant.GetMyContextFromRoot(worker._model.context))[0] == 0.25
         graph = model.scene.scene_graph
         query = graph.get_query_output_port().Eval(
@@ -729,6 +741,116 @@ def test_background_collision_query_uses_private_context_with_reviewed_filters(t
         assert inspector.CollisionFiltered(moving, ids["a010_fixed_0_p001_collision"])
     finally:
         worker.close()
+
+
+def test_kinematic_view_matches_drake_geometry_poses_and_publishes_without_query_state(tmp_path):
+    import numpy as np
+    from pydrake.geometry import Role
+
+    from twin_lab.scene import load_scene
+
+    path = tmp_path / "rig.sdf"
+    path.write_text(ANCHORED_ENVIRONMENT_SDF, encoding="utf-8")
+    model = CollisionModel(load_scene(path))
+    model.set_positions({"stack_a010_motion": 0.1})
+    view = _KinematicView(model)
+    view.set_positions({"stack_a010_motion": 5.0})  # Same limit clamping as collision.
+    model.set_positions({"stack_a010_motion": 5.0})
+    graph = model.scene.scene_graph
+    query = graph.get_query_output_port().Eval(graph.GetMyContextFromRoot(model.context))
+    for geometry in query.inspector().GetAllGeometryIds(Role.kProximity):
+        np.testing.assert_allclose(
+            view.GetPoseInWorld(geometry).GetAsMatrix4(),
+            query.GetPoseInWorld(geometry).GetAsMatrix4(),
+        )
+    transforms = {}
+    view.publish(SimpleNamespace(SetTransform=lambda path, pose: transforms.update({path: pose})))
+    assert "/drake/visualizer/rig/stack_01_a010_motion" in transforms
+    np.testing.assert_allclose(
+        transforms["/drake/visualizer/rig/stack_01_a010_motion"].GetAsMatrix4(),
+        model.scene.plant.GetBodyByName("stack_01_a010_motion").EvalPoseInWorld(
+            model.scene.plant.GetMyContextFromRoot(model.context)
+        ).GetAsMatrix4(),
+    )
+    view.set_positions({"stack_a010_motion": -0.5})
+    assert model.scene.plant.GetPositions(
+        model.scene.plant.GetMyContextFromRoot(model.context)
+    )[0] == 1.0
+
+
+def test_collision_worker_traces_beams_on_its_owned_context_without_disabling_queries(monkeypatch):
+    from twin_lab import collision_viewer
+
+    positions = {}
+    raw = ClearanceReport((), warn_m=0.005)
+    model = SimpleNamespace(
+        set_positions=lambda pose: positions.update(pose),
+        report=lambda **options: raw,
+    )
+    traced = []
+
+    def trace(model_arg, specs):
+        assert model_arg is model
+        traced.append((dict(positions), specs))
+        return ["beam result"]
+
+    monkeypatch.setattr(collision_viewer, "_trace_beams", trace)
+    worker = _CollisionWorker(model)
+    try:
+        for detect in (True, False):
+            worker.submit(detect, {"axis": 0.2}, warn_m=0.005, beams=("beam",), detect=detect)
+            worker._future.result(timeout=5)
+            report, _, _, (paths, beam_seconds) = worker.poll(detect)
+            assert report is (raw if detect else None)
+            assert paths == ["beam result"]
+            assert beam_seconds >= 0.0
+        assert traced == [({"axis": 0.2}, ("beam",))] * 2
+    finally:
+        worker.close()
+
+
+def test_beam_only_query_does_not_display_a_pending_clearance_check(monkeypatch, tmp_path):
+    import pydrake.geometry
+
+    from twin_lab import collision_viewer, meshcat_ui, scene
+
+    (tmp_path / "rig.sdf").touch()
+    ticks = iter((0, 1))
+    labels = []
+    meshcat = SimpleNamespace(
+        AddSlider=lambda *args: None,
+        AddButton=lambda *args: None,
+        GetButtonClicks=lambda name: next(ticks) if name == "Stop viewer" else 0,
+        GetSliderValue=lambda name: 1.0 if name == collision_viewer.BEAM_LABEL else 0.0,
+        Flush=lambda: None,
+    )
+    fake_scene = SimpleNamespace(diagram=SimpleNamespace(ForcedPublish=lambda context: None))
+    model = SimpleNamespace(
+        supports_verification=False, refiner=None, reopened_joints=0,
+        collision_excluded_parts=frozenset(), context=object(),
+        set_reviewed_home=lambda positions: None, set_positions=lambda positions: None,
+    )
+    monkeypatch.setattr(pydrake.geometry, "Meshcat", lambda params: meshcat)
+    monkeypatch.setattr(meshcat_ui, "patch_meshcat_page", lambda: None)
+    monkeypatch.setattr(meshcat_ui, "announce_viewer", lambda *args: None)
+    monkeypatch.setattr(scene, "load_scene", lambda *args, **kwargs: fake_scene)
+    monkeypatch.setattr(collision_viewer, "CollisionModel", lambda *args: model)
+    monkeypatch.setattr(collision_viewer, "read_joint_metadata", lambda package: [])
+    monkeypatch.setattr(collision_viewer, "_proximity_geometry_count", lambda model: 0)
+    monkeypatch.setattr(collision_viewer, "_Highlighter", lambda *args: SimpleNamespace(
+        clear=lambda: None, isolate=lambda *args: None,
+    ))
+    monkeypatch.setattr(collision_viewer, "_KinematicView", lambda *args: SimpleNamespace(
+        set_positions=lambda positions: None, publish=lambda meshcat: None,
+    ))
+    monkeypatch.setattr(collision_viewer, "_resolve_beams", lambda *args: ["beam"])
+    monkeypatch.setattr(collision_viewer, "_trace_beams", lambda *args: [])
+    monkeypatch.setattr(collision_viewer, "_BeamDrawer", lambda *args: SimpleNamespace())
+    monkeypatch.setattr(collision_viewer, "_reset_status", lambda *args: None)
+    monkeypatch.setattr(collision_viewer, "_set_readout",
+                        lambda _meshcat, current, previous: labels.extend(current) or current)
+    collision_viewer.run_collision_viewer(tmp_path)
+    assert not labels
 
 
 STACKED_STAGE_SDF = """\

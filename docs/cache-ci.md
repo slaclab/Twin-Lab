@@ -14,6 +14,10 @@ revision; the workflow explicitly reports features not yet present.
 The stage-catalog suite also runs normally, including the reviewed 43841 CAD,
 attachment, styling, motion-chain and mechanical-limit checks; these no longer
 carry the historical whole-test expected-failure exemption.
+The collision/scene/memory suites also cover render/query context isolation,
+reviewed filters, allocation-cache semantics, and memory-pressure admission
+and owned-process cleanup. Real published two-window RAM measurements are
+manual acceptance evidence, not inferred from these small fixtures.
 
 CI skips Git LFS materialization and uses disposable fixture geometry. It does
 not download published geometry, rebuild real CAD, delete a workstation's caches,
@@ -26,11 +30,12 @@ For the same focused check locally, use your installed environment:
 ```bash
 uv run --extra dev --extra cad --extra drake --extra collision python -m pytest -q \
   tests/test_artifacts.py tests/test_storage.py tests/test_cad_catalog.py \
-  tests/test_cache_inventory.py tests/test_stage_catalog.py
+  tests/test_cache_inventory.py tests/test_stage_catalog.py \
+  tests/test_collision.py tests/test_scene.py tests/test_memory.py \
+  tests/test_cache_lifecycle.py tests/test_comparison.py
 ```
 
-Add `tests/test_cache_lifecycle.py` and `tests/test_comparison.py` when the
-corresponding draft features have been merged. Run
+Run
 `slac-cache check-remote BUNDLE_ID` separately when approving a publication; mocked
 network failures in CI do not certify the live release service.
 

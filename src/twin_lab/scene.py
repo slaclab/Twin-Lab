@@ -18,6 +18,7 @@ from pydrake.all import (
     SceneGraph,
 )
 
+from .memory import report_memory
 from .meshcat_ui import announce_viewer
 from .paths import REPOSITORY_ROOT
 
@@ -53,7 +54,13 @@ class DrakeScene:
     scene_graph: SceneGraph
 
     def create_context(self):
-        return self.diagram.CreateDefaultContext()
+        context = self.diagram.CreateDefaultContext()
+        report_memory("context allocated")
+        # Drake retains an augmented geometry copy for future context allocations.
+        # Reapplying the same configuration releases it without changing live contexts.
+        self.scene_graph.set_config(self.scene_graph.get_config())
+        report_memory("allocation cache released")
+        return context
 
     def set_joint_positions(self, root_context, positions: Mapping[str, float]) -> None:
         """Set scalar joints using scoped names such as ``stage_left::x``."""
@@ -124,7 +131,9 @@ def load_scene(path: str | Path, *, meshcat=None) -> DrakeScene:
     parser = Parser(plant, scene_graph)
     parser.package_map().AddPackageXml(PACKAGE_XML)
     parser.AddModels(model_path)
+    report_memory("model parsed")
     plant.Finalize()
+    report_memory("plant finalized")
     if meshcat is not None:
         from pydrake.geometry import MeshcatVisualizer, MeshcatVisualizerParams, Role
 

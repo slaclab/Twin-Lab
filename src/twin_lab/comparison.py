@@ -16,6 +16,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from .memory import MIB, available_memory_bytes, process_memory_bytes
+
 READY_MARKER = "Press Escape in Meshcat or Ctrl-C here to stop."
 PREFLIGHT = """
 import sys
@@ -155,8 +157,30 @@ def _stop(processes: list[subprocess.Popen]) -> None:
                 process.wait()
 
 
+def _check_memory(reserve_mib: int, *, expected_bytes: int = 0) -> None:
+    if reserve_mib == 0:
+        return
+    available = available_memory_bytes()
+    if available is None:
+        raise ValueError(
+            "Memory guard requires Linux /proc; use a supported host or explicitly disable "
+            "the guard with --min-available-memory-mib 0 (unprotected)"
+        )
+    required = reserve_mib * MIB + expected_bytes
+    if available < required:
+        raise ValueError(
+            f"Insufficient RAM: {available / MIB:.0f} MiB available; "
+            f"need {reserve_mib} MiB headroom"
+            + (f" plus {expected_bytes / MIB:.0f} MiB estimated for the next viewer"
+               if expected_bytes else "")
+            + ". Stopping owned viewers to protect the host; see logs. "
+            "Use a host with more RAM or close other applications. "
+            "Collision detection has not been reduced or disabled."
+        )
+
+
 def _wait_ready(side: Side, process: subprocess.Popen, prior: list[subprocess.Popen],
-                log: Path, timeout: float) -> None:
+                log: Path, timeout: float, reserve_mib: int = 2048) -> None:
     deadline = time.monotonic() + timeout
     marker = False
     tail = ""
@@ -170,6 +194,7 @@ def _wait_ready(side: Side, process: subprocess.Popen, prior: list[subprocess.Po
                     raise ValueError(
                         f"Viewer PID {other.pid} exited ({other.returncode}); see logs"
                     )
+            _check_memory(reserve_mib)
             if marker and _responsive(side.port):
                 print(f"{side.name}: READY http://localhost:{side.port}/", flush=True)
                 return
@@ -181,6 +206,13 @@ def _positive(value: str) -> float:
     result = float(value)
     if not 0 < result <= 86400:
         raise argparse.ArgumentTypeError("must be greater than 0 and at most 86400 seconds")
+    return result
+
+
+def _memory_reserve(value: str) -> int:
+    result = int(value)
+    if result < 0:
+        raise argparse.ArgumentTypeError("must be nonnegative (0 explicitly disables protection)")
     return result
 
 
@@ -207,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
                          help="Existing directory for separate new viewer logs")
         sub.add_argument("--preflight-timeout", type=_positive, default=600)
         sub.add_argument("--startup-timeout", type=_positive, default=600)
+        sub.add_argument("--min-available-memory-mib", type=_memory_reserve, default=2048,
+                         help="Keep this much available RAM; 0 disables the memory guard")
         sub.add_argument("--plan", action="store_true",
                          help="Verify both sides and ports but do not start viewers")
     args = parser.parse_args(argv)
@@ -244,12 +278,28 @@ def main(argv: list[str] | None = None) -> int:
                 failures.append(str(error))
         if failures:
             raise ValueError("\n".join(failures))
+        if args.min_available_memory_mib == 0:
+            print("WARNING: memory guard explicitly disabled.", file=sys.stderr, flush=True)
+        else:
+            print(f"Memory guard: keeping {args.min_available_memory_mib} MiB available.",
+                  flush=True)
+        _check_memory(args.min_available_memory_mib)
         if args.plan:
-            print("Plan complete: no viewers started.", flush=True)
+            print("Plan complete: no viewers started. "
+                  + ("Memory checked for current headroom only; "
+                     if args.min_available_memory_mib else "Memory guard disabled; ")
+                  + "model size is not known until loading.", flush=True)
             return 0
         run_id = uuid.uuid4().hex
         for side in sides:
             _check_port(side.port)
+            expected = 0
+            if processes and args.min_available_memory_mib:
+                # The second revision may be larger, so admission is only an estimate.
+                # Continue monitoring actual headroom throughout both viewers' lifetimes.
+                _, peak = process_memory_bytes(processes[0].pid)
+                expected = peak * 5 // 4
+            _check_memory(args.min_available_memory_mib, expected_bytes=expected)
             log = args.log_dir / f"comparison-{run_id}-{side.name}.log"
             with log.open("x", encoding="utf-8") as output:
                 process = subprocess.Popen(side.viewer_command(), cwd=side.worktree,
@@ -258,10 +308,12 @@ def main(argv: list[str] | None = None) -> int:
             prior = processes[:]
             processes.append(process)
             print(f"{side.name}: starting PID {process.pid}; log: {log}", flush=True)
-            _wait_ready(side, process, prior, log, args.startup_timeout)
+            _wait_ready(side, process, prior, log, args.startup_timeout,
+                        args.min_available_memory_mib)
         print("Both viewers ready. Stop either viewer or press Ctrl-C to end comparison.",
               flush=True)
         while all(process.poll() is None for process in processes):
+            _check_memory(args.min_available_memory_mib)
             time.sleep(0.2)
         print("A viewer exited; stopping the other.", flush=True)
         return 1 if any(process.returncode not in (None, 0) for process in processes) else 0
