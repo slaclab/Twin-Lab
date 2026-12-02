@@ -3,8 +3,12 @@
 - [Change log](../CHANGELOG.md): chronological workflow updates and PR references.
 - [Two-side comparison](comparison.md): compare exact CAD/bundles or selected
   software worktrees with offline preflight and independent viewers.
+- [Cache regression automation](cache-ci.md): scoped CI coverage, isolated fixture
+  storage, supported-runtime matrix, and local validation.
 - [Durable storage](storage.md): preserve installed bundles outside checkouts,
   migrate without deleting originals, and restore from local recovery archives.
+- [Intentional cache cleanup](cache-cleanup.md): pin, inspect, quarantine/undo,
+  and remove only a recoverable durable installation.
 - [Published geometry and local storage](artifact-bundles.md): run verified
   simulation bundles and inspect cache usage without changing stored data.
 - [95835 spectroscopy beamline guide](95835-spectroscopy.md): choose an

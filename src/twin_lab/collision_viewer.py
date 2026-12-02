@@ -985,6 +985,7 @@ def _print_refinements(refinements) -> None:
 def main() -> None:
     import argparse
 
+    from .cache_lifecycle import bundle_in_use
     from .collision_artifacts import resolve_runtime
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1051,21 +1052,24 @@ def main() -> None:
         else:
             inventory = resolve_repo_path(args.stage_inventory).resolve()
             root = resolve_runtime(inventory, reference=args.artifact_ref, offline=args.offline)
-        runtime = json.loads((root / "runtime.json").read_text(encoding="utf-8"))
-        if args.collision_mode is not None and args.collision_mode != runtime["collision_mode"]:
-            parser.error("Selected bundle has a different collision mode; select another reference")
-        print(f"Verified immutable geometry: {root.name}")
-        decomposition_dir = root / "decomposition"
-        run_collision_viewer(
-            root / "package", warn_mm=args.warn_mm,
-            ignore_file=args.ignore_file or root / "review" / "inventory.yaml",
-            label_source=root / "review" / "inventory.yaml",
-            decomposition_dir=decomposition_dir if decomposition_dir.is_dir() else None,
-            beam_inventory=root / "review" / "inventory.yaml",
-            beam_cache_dir=root / "tessellations",
-            beam_manifest=root / "review" / "manifest.json",
-            fps=args.fps, port=args.port,
-        )
+        with bundle_in_use(root):
+            runtime = json.loads((root / "runtime.json").read_text(encoding="utf-8"))
+            if args.collision_mode is not None and args.collision_mode != runtime["collision_mode"]:
+                parser.error(
+                    "Selected bundle has a different collision mode; select another reference"
+                )
+            print(f"Verified immutable geometry: {root.name}")
+            decomposition_dir = root / "decomposition"
+            run_collision_viewer(
+                root / "package", warn_mm=args.warn_mm,
+                ignore_file=args.ignore_file or root / "review" / "inventory.yaml",
+                label_source=root / "review" / "inventory.yaml",
+                decomposition_dir=decomposition_dir if decomposition_dir.is_dir() else None,
+                beam_inventory=root / "review" / "inventory.yaml",
+                beam_cache_dir=root / "tessellations",
+                beam_manifest=root / "review" / "manifest.json",
+                fps=args.fps, port=args.port,
+            )
     except (OSError, ValueError) as error:
         parser.exit(2, f"Collision viewer: {error}\n")
     except KeyboardInterrupt:

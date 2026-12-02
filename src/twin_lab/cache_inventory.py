@@ -25,8 +25,10 @@ from .paths import CACHE_ROOT, EXPORT_ROOT, REPOSITORY_ROOT, storage_root
 GROUPS = {
     "artifacts": "artifact",
     "archives": "archive",
+    "quarantine": "quarantine",
     "stage-cad": "tessellation",
     "convex-collision": "decomposition",
+    "build-jobs": "build-workspace",
     "motion": "motion",
 }
 
@@ -403,7 +405,7 @@ def _entry(
         kind = "archive" if path.name.endswith(".tar.gz") else "unclassified"
     metadata = (
         _artifact_metadata(path, references)
-        if kind == "artifact" and path.is_dir() and not path.is_symlink()
+        if kind in ("artifact", "quarantine") and path.is_dir() and not path.is_symlink()
         else {
             "status": "symlink-not-followed" if path.is_symlink() else "present-unverified",
             "bundle_id": None,
@@ -474,8 +476,45 @@ def main() -> None:
     )
     check.add_argument("bundle_id")
     check.add_argument("--json", action="store_true")
+    for name in ("plan", "pin", "unpin", "quarantine", "undo", "purge"):
+        operation = commands.add_parser(name, help=f"Explicit durable bundle lifecycle: {name}")
+        operation.add_argument("bundle_id")
+        operation.add_argument("--json", action="store_true")
+        if name == "pin":
+            operation.add_argument("--reason", required=True)
+        if name in ("quarantine", "purge"):
+            operation.add_argument("--confirm", required=True, help="Repeat the exact bundle ID")
     args = parser.parse_args()
     try:
+        if args.command in ("plan", "pin", "unpin", "quarantine", "undo", "purge"):
+            from .cache_lifecycle import (
+                cleanup_plan,
+                pin_bundle,
+                purge_bundle,
+                quarantine_bundle,
+                undo_quarantine,
+                unpin_bundle,
+            )
+
+            if args.command == "pin":
+                pin_bundle(args.bundle_id, args.reason)
+            elif args.command == "unpin":
+                unpin_bundle(args.bundle_id)
+            elif args.command == "quarantine":
+                quarantine_bundle(args.bundle_id, args.confirm)
+            elif args.command == "undo":
+                undo_quarantine(args.bundle_id)
+            elif args.command == "purge":
+                purge_bundle(args.bundle_id, args.confirm)
+            result = cleanup_plan(args.bundle_id)
+            print(json.dumps(result, indent=2))
+            if not args.json:
+                print(
+                    "Only durable installed bundles are managed. Pins and cooperating viewers "
+                    "block cleanup. Quarantine retains bytes; purge retains verified recovery "
+                    "data. Allocation is not guaranteed reclaimable space."
+                )
+            return
         if args.command == "check-remote":
             result = check_remote_bundle(args.bundle_id)
             if args.json:
