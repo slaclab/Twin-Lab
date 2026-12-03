@@ -13,6 +13,33 @@ images alone is not a clearance measurement. Opening two large models can
 require substantial memory and time. Full collision detection remains enabled
 on both sides; the launcher never substitutes a visual-only mode.
 
+## Identify each window
+
+Current viewers launched by `slac-compare` show a persistent **LEFT comparison**
+or **RIGHT comparison** card below the status badges. Each card includes the
+selected CAD revision, exact installed bundle and software commit. Left/right
+text and different accent colors distinguish the sides; the browser tab title
+also includes the side and CAD selector.
+
+The compact card shows 12-character hashes. Hover over a value or expand
+**Full identities** to inspect and select the complete IDs. The card stays
+outside the scrolling control panel, so closing or scrolling that panel does
+not hide it. Refreshing a viewer retains its own identity, even after the
+other viewer starts. The labels do not synchronize controls or alter collision
+geometry, filters or checking.
+
+Software identity is the launcher's startup snapshot: tracked modifications
+are explicitly marked **(tracked changes present)**. It is not a live watcher
+and does not capture untracked files or dependency versions. Use clean worktrees
+and locked environments for a reproducible review.
+
+Historical viewers without this feature still work with the existing CLI.
+Their preflight explicitly warns that browser identity labels are unavailable;
+use the printed terminal identities rather than assuming an old viewer has a
+card. Standalone collision launches do not display comparison cards. CLI
+termination is graceful so supervised stops release temporary page resources;
+a hard kill can still prevent cleanup.
+
 ## Memory protection and profiling
 
 The launcher keeps **2,048 MiB of available RAM** as headroom by default.

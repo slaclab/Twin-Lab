@@ -18,7 +18,11 @@ import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import webbrowser
+from collections.abc import Iterator
+from contextlib import contextmanager
+from html import escape
 from pathlib import Path
 
 from .paths import CACHE_ROOT
@@ -121,6 +125,19 @@ body { background: #1a1a1a; }
                          border-radius: 3px; white-space: pre; }
 #twinlab-readout > div.twinlab-complete { color: #79dc8c; }
 #twinlab-readout > div.twinlab-warning { color: #f3d36b; }
+#twinlab-comparison { box-sizing: border-box; width: 360px;
+  max-width: calc(100vw - var(--twinlab-panel-width, 0px) - 24px);
+  font: 12px/1.5 monospace; color: #eee; background: rgba(26,26,26,0.9);
+  border-left: 4px solid #8ecbff; border-radius: 3px; padding: 6px 9px;
+  pointer-events: auto; overflow-wrap: anywhere; }
+#twinlab-comparison[data-side="right"] { border-color: #ffd280; }
+#twinlab-comparison strong { color: #8ecbff; }
+#twinlab-comparison[data-side="right"] strong { color: #ffd280; }
+#twinlab-comparison code { font: inherit; user-select: text; }
+#twinlab-comparison summary { cursor: pointer; }
+#twinlab-comparison details { max-height: 40vh; overflow-y: auto; }
+#twinlab-comparison dl { margin: 4px 0 0; }
+#twinlab-comparison dd { margin: 0 0 4px; }
 /* The scrubber spans the canvas rather than the panel: it starts clear of the view cube's
    132px box in the bottom-left corner and stops short of the control panel's width.
    dat.GUI lays a row out in fixed percentages, which leaves the slider short while the
@@ -984,6 +1001,63 @@ def wsl_ipv4_address() -> str | None:
             return address if not address.startswith("127.") else None
     except OSError:
         return None
+
+
+def _comparison_html(side: str, revision: str, bundle: str, software: str) -> str:
+    assembly, _, digest = revision.rpartition("-")
+    cad = f"{assembly} / {digest[:12]}"
+    commit, separator, note = software.partition(" ")
+    short_software = commit[:12] + separator + note
+    title = f"{side.upper()} | {cad} | Twin-Lab Meshcat"
+    rows = (("CAD", revision, cad), ("Bundle", bundle, bundle[:12]),
+            ("Software", software, short_software))
+    compact = "".join(
+        f'<div>{label}: <code title="{escape(full)}">{escape(short)}</code></div>'
+        for label, full, short in rows
+    )
+    full_ids = "".join(
+        f"<dt>{label}</dt><dd><code>{escape(full)}</code></dd>"
+        for label, full, _ in rows
+    )
+    return (
+        f'<aside id="twinlab-comparison" aria-label="Comparison identity" '
+        f'data-side="{escape(side)}" data-title="{escape(title)}" hidden>'
+        f"<strong>{escape(side.upper())} comparison</strong>{compact}"
+        f"<details><summary>Full identities</summary><dl>{full_ids}</dl></details></aside>"
+        """<script>
+window.addEventListener("load", function () {
+  var identity = document.getElementById("twinlab-comparison");
+  document.getElementById("twinlab-readout").appendChild(identity);
+  identity.hidden = false;
+  document.title = identity.dataset.title;
+});
+</script>"""
+    )
+
+
+@contextmanager
+def comparison_page(
+    *, side: str | None, revision: str | None, bundle: str, software: str | None,
+) -> Iterator[None]:
+    """Keep per-viewer identity out of the shared, mutable Meshcat resource cache."""
+    if side is None and software is None:
+        yield
+        return
+    if not side or not revision or not software or side not in ("left", "right"):
+        raise ValueError("Comparison labels require left/right side, CAD revision and software")
+    with tempfile.TemporaryDirectory(prefix="twinlab-comparison-") as directory:
+        previous = os.environ.pop("DRAKE_RESOURCE_ROOT", None)
+        try:
+            patch_meshcat_page(
+                extra_html=_comparison_html(side, revision, bundle, software),
+                resource_root=Path(directory),
+            )
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop("DRAKE_RESOURCE_ROOT", None)
+            else:
+                os.environ["DRAKE_RESOURCE_ROOT"] = previous
 
 
 def patch_meshcat_page(

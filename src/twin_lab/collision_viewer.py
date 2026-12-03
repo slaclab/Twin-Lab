@@ -10,6 +10,8 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
+import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -25,7 +27,12 @@ from .collision import (
     read_home_ignored_pairs,
 )
 from .memory import report_memory
-from .meshcat_ui import FRAMING_DISTANCE, ISOMETRIC_DIRECTION, stage_stack_label
+from .meshcat_ui import (
+    FRAMING_DISTANCE,
+    ISOMETRIC_DIRECTION,
+    comparison_page,
+    stage_stack_label,
+)
 from .paths import resolve_repo_path
 
 WARN_LABEL = "Clearance warning band (mm)"
@@ -1099,17 +1106,25 @@ def main() -> None:
         parser.error("--bundle requires --revision")
     if args.artifact_ref and args.revision:
         parser.error("--artifact-ref cannot override a catalog revision's binding")
+    old_handler = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
+        revision = args.revision
         if args.revision:
-            from .cad_catalog import resolve_revision_runtime
+            from .cad_catalog import read_revision, resolve_revision_runtime
 
             root = resolve_revision_runtime(
                 args.revision, bundle_id=args.bundle, offline=args.offline,
             )
+            if os.environ.get("TWIN_LAB_COMPARISON_SIDE") is not None:
+                revision = read_revision(args.revision)["revision_id"]
         else:
             inventory = resolve_repo_path(args.stage_inventory).resolve()
             root = resolve_runtime(inventory, reference=args.artifact_ref, offline=args.offline)
-        with bundle_in_use(root):
+        with bundle_in_use(root), comparison_page(
+            side=os.environ.get("TWIN_LAB_COMPARISON_SIDE"),
+            revision=revision, bundle=root.name,
+            software=os.environ.get("TWIN_LAB_COMPARISON_SOFTWARE"),
+        ):
             runtime = json.loads((root / "runtime.json").read_text(encoding="utf-8"))
             if args.collision_mode is not None and args.collision_mode != runtime["collision_mode"]:
                 parser.error(
@@ -1131,6 +1146,8 @@ def main() -> None:
         parser.exit(2, f"Collision viewer: {error}\n")
     except KeyboardInterrupt:
         print("\nCollision viewer stopped.")
+    finally:
+        signal.signal(signal.SIGTERM, old_handler)
 
 
 if __name__ == "__main__":

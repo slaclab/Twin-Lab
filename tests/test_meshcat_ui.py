@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
+import time
 import webbrowser
+from pathlib import Path
 
 import pytest
 
@@ -283,3 +287,104 @@ def test_the_patched_page_carries_the_view_cube(tmp_path) -> None:
     # Both later scripts read these, so they have to be in the page ahead of them.
     assert html.index("TWINLAB_VIEWS =") < html.index("window.twinlab.modelBox =")
     assert html.index("window.twinlab.modelBox =") < html.index("window.twinlab.modelBox()")
+
+
+def test_comparison_identity_preserves_full_ids_and_escapes_metadata() -> None:
+    from html import escape
+
+    revision = "assembly-" + "a" * 64
+    bundle = "b" * 64
+    software = "c" * 40 + ' (tracked changes present) </script><img src=x onerror="bad()">'
+    html = meshcat_ui._comparison_html("left", revision, bundle, software)
+    assert "LEFT comparison" in html
+    assert "assembly / aaaaaaaaaaaa" in html
+    assert f"<code>{revision}</code>" in html
+    assert f"<code>{bundle}</code>" in html
+    assert escape(software) in html
+    assert '</script><img src=x' not in html
+
+
+def test_comparison_pages_are_isolated_and_restore_resources_on_failure(monkeypatch) -> None:
+    pytest.importorskip("pydrake")
+    monkeypatch.setenv("DRAKE_RESOURCE_ROOT", "/previous/resource/root")
+    revision = "assembly-" + "a" * 64
+    with pytest.raises(RuntimeError, match="fixture viewer failure"):
+        with meshcat_ui.comparison_page(
+            side="left", revision=revision, bundle="b" * 64, software="c" * 40,
+        ):
+            left = Path(os.environ["DRAKE_RESOURCE_ROOT"])
+            left_html = (left / "drake/geometry/meshcat.html").read_text()
+            with meshcat_ui.comparison_page(
+                side="right", revision=revision, bundle="d" * 64, software="e" * 40,
+            ):
+                right = Path(os.environ["DRAKE_RESOURCE_ROOT"])
+                right_html = (right / "drake/geometry/meshcat.html").read_text()
+                assert left != right
+                assert left_html.count('id="twinlab-comparison"') == 1
+                assert right_html.count('id="twinlab-comparison"') == 1
+                assert "LEFT comparison" not in right_html
+                assert "RIGHT comparison" not in left_html
+                assert (left / "drake/geometry/meshcat.html").read_text() == left_html
+            assert os.environ["DRAKE_RESOURCE_ROOT"] == str(left)
+            assert not right.exists()
+            raise RuntimeError("fixture viewer failure")
+    assert not left.exists()
+    assert os.environ["DRAKE_RESOURCE_ROOT"] == "/previous/resource/root"
+
+
+@pytest.mark.parametrize("side,software", [("left", None), (None, "abc"), ("other", "abc")])
+def test_partial_or_invalid_comparison_identity_is_rejected(side, software) -> None:
+    with pytest.raises(ValueError, match="Comparison labels require"):
+        with meshcat_ui.comparison_page(
+            side=side, revision="assembly-" + "a" * 64, bundle="b" * 64, software=software,
+        ):
+            pytest.fail("invalid identity must not open a viewer")
+
+
+def test_comparison_viewer_sigterm_releases_temporary_page(tmp_path) -> None:
+    pytest.importorskip("pydrake")
+    installed = tmp_path / ("b" * 64)
+    installed.mkdir()
+    (installed / "runtime.json").write_text(json.dumps({"collision_mode": "convex"}))
+    ready = tmp_path / "ready"
+    code = """
+import os
+import sys
+import time
+from pathlib import Path
+from twin_lab import cad_catalog, collision_viewer
+root, ready = map(Path, sys.argv[1:])
+cad_catalog.read_revision = lambda *a: {"revision_id": "assembly-" + "a"*64}
+cad_catalog.resolve_revision_runtime = lambda *a, **kw: root
+def run(*a, **kw):
+    ready.write_text(os.environ["DRAKE_RESOURCE_ROOT"])
+    time.sleep(60)
+collision_viewer.run_collision_viewer = run
+sys.argv = ["slac-collision", "--revision", "assembly-aaaaaaaa", "--offline"]
+collision_viewer.main()
+"""
+    env = {
+        **os.environ,
+        "TWIN_LAB_STORAGE_ROOT": str(tmp_path / "store"),
+        "TWIN_LAB_COMPARISON_SIDE": "left",
+        "TWIN_LAB_COMPARISON_SOFTWARE": "c" * 40,
+    }
+    process = subprocess.Popen(
+        [sys.executable, "-c", code, str(installed), str(ready)],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert ready.exists(), "fixture viewer did not start"
+        resource_root = Path(ready.read_text())
+        assert resource_root.is_dir()
+        process.terminate()
+        stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 0, stdout + stderr
+        assert not resource_root.exists()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()

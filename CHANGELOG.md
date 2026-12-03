@@ -25,6 +25,26 @@ Entries do not replace the commit history or PR validation records.
 - Local validation: 254 directly affected regression tests passed, Ruff passed,
   and editor diagnostics reported no errors in the changed Python modules.
 
+## Unreleased - persistent comparison identities
+
+- Add persistent left/right identity cards and distinct browser tab titles to
+  current comparison viewers. Show CAD revision, installed bundle and software
+  commit, including tracked-dirty state; full IDs remain selectable.
+- Keep each viewer's HTML in its own temporary resource root, restoring the
+  prior resource environment and cleaning up on normal exit. Handle CLI SIGTERM
+  gracefully so supervised stops also release page resources.
+- Preserve historical viewer compatibility with explicit preflight warnings
+  when browser labels are unavailable. Standalone launches do not display
+  comparison cards; collision detection behavior is unchanged.
+- Add identity transport, canonical selection, escaping and resource-isolation
+  regression checks; include Meshcat UI checks in the supported-Python CI gate.
+  Local validation: 236 focused tests, Ruff and editor diagnostics passed.
+- Both complete published 43841 revisions ran together with full collision
+  detection. Browser checks confirmed distinct identities/titles, full IDs,
+  panel independence, refresh isolation and unchanged motion/collision feedback.
+  Supervised stop exited successfully and released both ports.
+  See the [comparison guide](docs/comparison.md#identify-each-window).
+
 ## Unreleased - restore reviewed stage-catalog regression checks
 
 - Removed the historical 43841 expected-failure exemption and split its broad

@@ -28,6 +28,9 @@ if Path(twin_lab.__file__).resolve().parent != expected:
     raise RuntimeError("Python imported twin_lab from a different worktree")
 import pydrake.geometry
 import twin_lab.collision_viewer
+if not hasattr(twin_lab.collision_viewer, "comparison_page"):
+    print("Browser identity labels unavailable in this viewer version; "
+          "use the printed terminal identities.", file=sys.stderr)
 from twin_lab.cad_catalog import read_revision, resolve_revision_runtime
 record = read_revision(sys.argv[2])
 if record["revision_id"] != sys.argv[2]:
@@ -54,6 +57,8 @@ class Side:
         env["PYTHONNOUSERSITE"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         env["TWIN_LAB_NO_BROWSER"] = "1"
+        env["TWIN_LAB_COMPARISON_SIDE"] = self.name
+        env["TWIN_LAB_COMPARISON_SOFTWARE"] = self.software
         return env
 
     def preflight_command(self) -> list[str]:
