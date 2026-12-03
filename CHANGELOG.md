@@ -3,6 +3,25 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - fresh-device rehearsal
+
+- Add a receiving-device checklist covering discovery, exact published bundle
+  downloads, dependency versus geometry offline flags, browser/collision smoke
+  checks, and independent remote verification. Link it from the README and docs.
+- Exercise merged commit `df38f45` from a separate public-HTTPS clone with an
+  isolated home, empty stores and a newly installed locked Python environment.
+  Missing and local-only selections failed explicitly without fallback.
+- Download and independently verify the complete baseline/November releases:
+  15,258 / 15,135 payloads, with no installed payload shared with the original
+  workstation installation. Raw STEP files remained LFS pointers.
+- Run both revisions together using offline geometry resolution and guarded
+  Python networking, retaining full collision detection and CAD-mesh refinement.
+  Browser motion, reports, framing, reset and supervised shutdown passed.
+  Observed RSS was about 4.5 GiB each, with 4.2 GiB system memory available.
+- This is a same-host isolated rehearsal, not physical second-device or
+  disconnected-network certification. See the [evidence and limitations](docs/storage.md#rehearsal-evidence-2026-12-02).
+  No application code, published artifacts or original caches changed.
+
 ## Unreleased - full-collision comparison memory
 
 - Replace the viewer's full collision-context clone with independent lightweight

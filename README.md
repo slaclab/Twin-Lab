@@ -114,6 +114,9 @@ offline installation. Run the offline preflight above before relying on a device
 Experiments and recovery archives remain local. See
 [cross-device readiness](docs/storage.md#cross-device-access-and-readiness) and the
 [author/recipient publication checklists](docs/artifact-bundles.md#publish-to-github-releases).
+Before using a new laptop or WSL environment, follow the
+[fresh-device checklist](docs/storage.md#fresh-device-checklist), including an
+actual offline viewer and collision-report check on that device.
 
 ### Select another saved CAD revision
 

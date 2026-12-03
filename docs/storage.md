@@ -122,6 +122,100 @@ assets, not automatic authenticated private-release downloads. GitHub login alon
 does not change that limitation. Do not delete release assets while any supported
 revision depends on them, and retain an independent backup.
 
+## Fresh-device checklist
+
+Use this before relying on another laptop or a newly created WSL environment.
+GitHub login alone does not prepare a device. Follow the
+[repository prerequisites](../README.md#setup), then start with a clean clone:
+
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/slaclab/Twin-Lab.git
+cd Twin-Lab
+uv sync --locked --all-extras
+uv run slac-cache availability
+uv run slac-cad-catalog list --json
+```
+
+An empty device should report `local_status: missing` and no installed paths or
+retained archives. Catalog `status: cached` means a bundle is **registered**,
+not that this device has downloaded it. `remote-reference-unchecked` means
+there is a published reference, not that today's download has been tested.
+For `local-only` or `unknown` data, obtain a published reference from its author;
+do not copy a workstation's cache paths or substitute another bundle.
+
+Choose the exact matching revision and bundle. For the complete published
+43841 baseline used in the rehearsal:
+
+```bash
+revision=dsg-000043841-948f9e9f88204dd7a830cc5660375761bfe9807de72a8d18f8ac879abc2e86c8
+bundle=4a977e1d80898540f6801b04c2fb7f3479a528b541a5ce2eea359b1e87d22989
+
+uv run slac-cache fetch "$bundle"
+uv run --offline slac-cad-catalog verify "$revision" --bundle "$bundle" --offline
+uv run --offline slac-collision --revision "$revision" --bundle "$bundle" \
+  --offline --port 7000
+```
+
+The first `--offline` is for **uv's dependency handling**; the viewer/catalog's
+own `--offline` prevents fetching geometry. Dependencies and geometry must both
+be prepared before going offline. No STEP materialization, tessellation or hull
+generation is needed for these published reviews.
+
+In the browser, wait for the assembly, move a slider, confirm a completed
+collision report, try **Isometric view** and **Reset to home**, then stop the
+viewer. Preflight alone does not prove that native libraries, available RAM,
+port forwarding and browser rendering all work on the receiving device.
+
+To independently check the live release rather than reuse installed data:
+
+```bash
+uv run slac-cache check-remote "$bundle" --json
+```
+
+Keep its timestamped result when sharing a readiness report. It neither installs
+an offline copy nor permanently upgrades the availability report's source label.
+For a two-revision review, fetch the other exact bundle too and follow the
+[comparison guide](comparison.md); both sides keep full collision detection.
+
+### Rehearsal evidence, 2026-12-02
+
+The receiving-device workflow was exercised from merged framework commit
+`df38f451d3713454a5a0bd1f271b89230dff5f0e` in a separate public-HTTPS clone,
+with an isolated home/data directory, empty dependency and geometry stores, and
+a newly downloaded CPython 3.13.15 environment installed from the lockfile.
+Both catalog STEP files remained Git LFS pointers.
+
+- Discovery worked before any store existed and did not create one.
+- Offline comparison refused both missing bundles before starting viewers.
+  Fetching a workstation-only bundle failed with publication instructions.
+- The complete baseline and November bundles downloaded from their committed
+  public release URLs. Separate fresh remote checks verified their archive
+  hashes and all **15,258 / 15,135 payload files**.
+- Every installed payload had an independent inode from the workstation's
+  original installation. Recovery archives and references were retained in
+  the isolated store. Fetching created no checkout-local cache or export.
+- Both complete revisions then ran concurrently with full collision detection,
+  beam paths and optional CAD-mesh refinement. Independent detector motion,
+  completed clearance/CAD reports, isometric framing and reset passed in the
+  browser. Observed RSS was about **4.5 GiB per viewer**, with **4.2 GiB** of
+  system memory available at the measurement.
+- Dependency networking was disabled with `UV_OFFLINE=1`; geometry resolution
+  was offline. A rehearsal-only Python audit hook rejected external HTTP/TCP
+  requests and simulated an unavailable UDP route while allowing loopback.
+  This does not intercept native-library networking or isolate the browser.
+- Stopping the November viewer stopped both children; the supervisor exited
+  successfully, both ports were released and both bundle leases were inactive.
+  Viewer startup created only a small Drake UI resource cache in the checkout,
+  not generated geometry or exports.
+- The disposable clone, downloaded test copies and audit hook were removed after
+  validation; results and logs were retained. Original workstation caches were
+  not modified.
+
+This is a **same-host isolated rehearsal**, not certification of another physical
+computer, operating system, private-release access, or a physically disconnected
+network. The host still supplies its kernel, native system libraries and browser.
+Repeat the checklist on the actual receiving device before travel or a meeting.
+
 ## Preserve an existing installed bundle
 
 Inspect before migrating:

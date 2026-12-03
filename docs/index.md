@@ -7,6 +7,7 @@
   storage, supported-runtime matrix, and local validation.
 - [Durable storage](storage.md): preserve installed bundles outside checkouts,
   migrate without deleting originals, and restore from local recovery archives.
+  Includes a [fresh-device checklist and rehearsal evidence](storage.md#fresh-device-checklist).
 - [Intentional cache cleanup](cache-cleanup.md): pin, inspect, quarantine/undo,
   and remove only a recoverable durable installation.
 - [Published geometry and local storage](artifact-bundles.md): run verified
