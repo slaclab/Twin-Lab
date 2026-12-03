@@ -3,6 +3,20 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - native build-resume rehearsal
+
+- Exercise real STEP generation/import, tessellation, native CoACD and SDF
+  compilation on a tiny disposable two-box fixture in isolated stores.
+- Kill the owned build parent after completed checkpoints and worker shutdown,
+  before capture. Verify interrupted-job retry refusal, required explicit
+  recovery, and successful resume without repeating tessellation or hull work.
+- Eight checkpoint files retained hashes, nanosecond timestamps and inodes.
+  Seven geometry/SDF/joint-metadata files matched an uninterrupted control build;
+  both runtimes validated and Drake loaded two proximity geometries.
+- Record timestamp-provenance differences between full bundles and the limits
+  of this static, post-checkpoint rehearsal in the [build guide](docs/artifact-bundles.md#native-interruptionresume-acceptance-2026-12-02).
+  No application code, original caches or published geometry changed.
+
 ## Unreleased - fresh-device rehearsal
 
 - Add a receiving-device checklist covering discovery, exact published bundle

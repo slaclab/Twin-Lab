@@ -362,6 +362,34 @@ artifacts until captured. Collision-viewer `--rebuild`, `--package-dir`, and
 `--decomposition-workers` no longer trigger implicit generation; use the artifact
 commands instead.
 
+### Native interruption/resume acceptance, 2026-12-02
+
+A bounded rehearsal on framework commit `6b267a7` used two disposable OpenCascade
+boxes, exported as real STEP and processed by the normal STEP importer,
+tessellator, native CoACD and SDF compiler. All job and installation paths were
+isolated from the workstation's geometry stores.
+
+- A rehearsal-only wrapper paused the parent **after real compilation and worker
+  pool shutdown, before bundle capture**. Killing that owned parent left the job
+  `interrupted`; an immediate retry was refused.
+- Recovery without `--confirm-stopped` was refused. After confirming the workers
+  had exited, explicit recovery and the original build completed successfully.
+- All **eight checkpoint files** retained their hashes, nanosecond modification
+  times and inodes. The resumed build made **zero tessellation calls** and rebuilt
+  the package once, reusing both completed native hulls.
+- A separate uninterrupted build in a fresh store produced identical bytes for
+  all **seven mesh/SDF/joint-metadata files**. Both archives passed integrity and
+  runtime validation; Drake loaded the resumed model with exactly **two proximity
+  geometries**.
+- Full bundle/archive IDs differed: the fresh build recorded different source
+  modification timestamps in its package and decomposition provenance. Geometry
+  equality is not a claim of byte-identical complete archives.
+
+The fixture was static, with zero DOFs. This verifies recovery after completed
+checkpoints, not interruption inside native tessellation/CoACD, orphan-worker
+recovery, disk failure, or large moving assemblies. Test copies were removed
+after validation; original caches and published bundles were not changed.
+
 ## Publish to GitHub Releases
 
 Publishing means uploading an **immutable, reviewed geometry bundle** and sharing
