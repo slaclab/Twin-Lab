@@ -268,6 +268,38 @@ def test_viewer_launches_catalog_revision_without_inventory_discovery(tmp_path, 
     assert received["port"] == 7002
 
 
+def test_comparison_labels_use_canonical_revision_and_resolved_bundle(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from twin_lab import cad_catalog, collision_viewer
+
+    installed = tmp_path / ("b" * 64)
+    installed.mkdir()
+    (installed / "runtime.json").write_text(json.dumps({"collision_mode": "convex"}))
+    revision = "assembly-" + "a" * 64
+    software = "c" * 40 + " (tracked changes present)"
+    received = {}
+
+    @contextmanager
+    def page(**identity):
+        received.update(identity)
+        yield
+
+    monkeypatch.setenv("TWIN_LAB_COMPARISON_SIDE", "right")
+    monkeypatch.setenv("TWIN_LAB_COMPARISON_SOFTWARE", software)
+    monkeypatch.setattr(cad_catalog, "read_revision", lambda *args: {"revision_id": revision})
+    monkeypatch.setattr(cad_catalog, "resolve_revision_runtime", lambda *a, **kw: installed)
+    monkeypatch.setattr(collision_viewer, "comparison_page", page)
+    monkeypatch.setattr(collision_viewer, "run_collision_viewer", lambda *a, **kw: None)
+    monkeypatch.setattr("sys.argv", [
+        "slac-collision", "--revision", "assembly-aaaaaaaa", "--offline",
+    ])
+    collision_viewer.main()
+    assert received == {
+        "side": "right", "revision": revision, "bundle": installed.name, "software": software,
+    }
+
+
 def test_catalog_exposes_complete_simulation_identity_and_saved_dofs(tmp_path):
     from twin_lab.cad_catalog import register_bundle
     from twin_lab.collision_artifacts import capture_bundle, write_reference

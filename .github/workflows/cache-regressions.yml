@@ -44,10 +44,12 @@ jobs:
           src/twin_lab/collision_artifacts.py
           src/twin_lab/collision.py src/twin_lab/collision_viewer.py
           src/twin_lab/scene.py src/twin_lab/memory.py
+          src/twin_lab/meshcat_ui.py
           tests/test_artifacts.py tests/test_storage.py
           tests/test_cache_inventory.py tests/test_cad_catalog.py
           tests/test_stage_catalog.py
           tests/test_collision.py tests/test_scene.py tests/test_memory.py
+          tests/test_meshcat_ui.py
       - name: Test preservation, integrity, and cross-device failures
         shell: bash
         env:
@@ -62,6 +64,7 @@ jobs:
             tests/test_collision.py
             tests/test_scene.py
             tests/test_memory.py
+            tests/test_meshcat_ui.py
           )
           lint=()
           for feature in build_workspace cache_lifecycle comparison; do

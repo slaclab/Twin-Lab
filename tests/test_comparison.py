@@ -38,6 +38,7 @@ def resolve_revision_runtime(revision, *, bundle_id, offline):
 
 VIEWER = """
 import argparse
+import json
 import os
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -57,6 +58,10 @@ if __name__ == "__main__":
     parser.add_argument("--offline", action="store_true", required=True)
     parser.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
+    print("Comparison identity: " + json.dumps({
+        "side": os.environ.get("TWIN_LAB_COMPARISON_SIDE"),
+        "software": os.environ.get("TWIN_LAB_COMPARISON_SOFTWARE"),
+    }), flush=True)
     root = Path(__file__).resolve().parents[2]
     with (root / "started").open("a") as f:
         f.write(str(os.getpid()) + " " + args.revision + " " + args.bundle + "\\n")
@@ -134,6 +139,7 @@ def test_plan_checks_both_sides_without_viewers(inputs):
     result = run([*args, "--plan"])
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("offline preflight OK") == 2
+    assert result.stderr.count("Browser identity labels unavailable") == 2
     assert "Plan complete" in result.stdout
     assert len((root / "preflights").read_text().splitlines()) == 2
     assert not (root / "started").exists()
@@ -222,6 +228,13 @@ def test_both_ready_and_sigterm_cleans_up(inputs, tmp_path):
         assert process.returncode == 0, stderr
         assert stdout.count("READY http://localhost:") == 2
         assert "Both viewers ready" in stdout
+        for path in log.iterdir():
+            side = "left" if path.stem.endswith("-left") else "right"
+            assert f'"side": "{side}"' in path.read_text()
+            commit = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+            ).strip()
+            assert f'"software": "{commit}"' in path.read_text()
         for line in (root / "started").read_text().splitlines():
             with pytest.raises(ProcessLookupError):
                 os.kill(int(line.split()[0]), 0)
@@ -351,3 +364,16 @@ def test_unknown_memory_requires_explicit_opt_out(monkeypatch):
     with pytest.raises(ValueError, match="explicitly disable"):
         comparison._check_memory(2048)
     comparison._check_memory(0)
+
+
+def test_comparison_environment_overrides_inherited_identity(inputs, monkeypatch):
+    root, _, _, _ = inputs
+    monkeypatch.setenv("TWIN_LAB_COMPARISON_SIDE", "left")
+    monkeypatch.setenv("TWIN_LAB_COMPARISON_SOFTWARE", "wrong inherited software")
+    source = root / "src" / "twin_lab" / "__init__.py"
+    source.write_text("# tracked change\n")
+    side = comparison._side("right", str(root), sys.executable, REVISION, BUNDLE, 7001)
+    env = side.environment()
+    assert env["TWIN_LAB_COMPARISON_SIDE"] == "right"
+    assert env["TWIN_LAB_COMPARISON_SOFTWARE"] == side.software
+    assert side.software.endswith(" (tracked changes present)")
