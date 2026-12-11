@@ -29,6 +29,50 @@ def assembly_optics(optics):
     return import_module("spectroscopy")
 
 
+@pytest.fixture
+def reflections(assembly_optics):
+    return assembly_optics.Spectrometer.reflections
+
+
+def test_95835_selector_lists_catalog_reflections_without_radii(reflections):
+    from twin_lab.spectroscopy_view import detector_panel
+
+    panel = detector_panel(
+        Mock(axes=()), crystal_labels=("1", "2", "3", "4"), reflections=reflections,
+        root="/spectroscopy-test", model_note="250 mm CAD geometry",
+    )
+    options = json.loads(panel.split("const opt = ", 1)[1].split(";\n", 1)[0])
+    choices = options["reflections"]
+    assert choices[0] == "Ge(620) - Published XCS Fe setup"
+    assert choices.count("Si(111) - Simulation candidate") == 1
+    assert choices.count("LiNbO3(01-4) - Simulation candidate") == 1
+    assert all(" mm" not in choice for choice in choices)
+    assert reflections[0].label == "Ge(620)"
+    assert reflections[0].published_xcs_band_ev == (7030, 7125)
+
+
+def test_crystal_catalog_edits_supply_the_optical_spacing(optics, tmp_path):
+    path = tmp_path / "crystals.yaml"
+    catalog = (
+        "schema: twin-lab-analyzer-crystals/v1\n"
+        "crystals:\n"
+        "  - {reflection: Quartz(101), radius_mm: 1000, d_spacing_a: 3.343}\n"
+        "  - {reflection: Quartz(101), radius_mm: 250, d_spacing_a: 3.343}\n"
+    )
+    path.write_text(catalog, encoding="utf-8")
+    presets = optics.load_reflections(path)
+    assert [preset for preset in presets if preset.label == "Quartz(101)"] == [
+        optics.ReflectionPreset("Quartz(101)", 3.343, catalog_radii_mm=(250, 1000)),
+    ]
+
+    path.write_text(
+        catalog.replace("250, d_spacing_a: 3.343", "250, d_spacing_a: 3.5"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"crystal entry 2: conflicting d_spacing_a"):
+        optics.load_reflections(path)
+
+
 def test_second_order_uses_the_same_bragg_angle_as_halved_spacing(optics):
     energy = 7000
     expected = math.asin((12398.419843 / energy) / 2)
@@ -45,11 +89,11 @@ def test_second_order_uses_the_same_bragg_angle_as_halved_spacing(optics):
     ],
 )
 def test_co_setup_notes_are_reproduced_and_shortlisted(
-    optics, name, note_energy, line_energy, angle, axial_distance,
+    optics, reflections, name, note_energy, line_energy, angle, axial_distance,
 ):
-    indices = align.starting_reflections(line_energy, optics.REFLECTIONS, 79.0)
+    indices = align.starting_reflections(line_energy, reflections, 79.0)
     assert len(indices) == 4
-    preset = optics.REFLECTIONS[indices[0]]
+    preset = reflections[indices[0]]
     assert preset.label == name
     theta = optics.bragg_angle(note_energy, preset.spacing_a, 1)
     assert theta is not None
@@ -103,11 +147,11 @@ def cad_spectrometer(assembly_optics):
     return scene, context, assembly_optics.Spectrometer(scene, context), package
 
 
-def test_fe_demo_detector_and_crystal_stage_changes(optics, cad_spectrometer):
+def test_fe_demo_detector_and_crystal_stage_changes(optics, reflections, cad_spectrometer):
     scene, context, spectrometer, _ = cad_spectrometer
 
     def trace():
-        return spectrometer.trace(context, 7058.2, optics.REFLECTIONS[0].spacing_a, 1, 0.05)[2]
+        return spectrometer.trace(context, 7058.2, reflections[0].spacing_a, 1, 0.05)[2]
 
     at_home = trace()
     _, center, _ = optics.detector_image(at_home)
@@ -173,7 +217,7 @@ def test_spectroscopy_package_excludes_scattering_detector(cad_spectrometer):
 
 
 def test_find_starting_pose_recovers_v_signal_from_a_blank_detector(
-    optics, assembly_optics, cad_spectrometer,
+    optics, reflections, assembly_optics, cad_spectrometer,
 ):
     scene, context, spectrometer, package = cad_spectrometer
     if package.name != "DSG-000095835-spectroscopy":
@@ -181,24 +225,26 @@ def test_find_starting_pose_recovers_v_signal_from_a_blank_detector(
     controls = import_module("controls")
     joints = controls.read_controls(package)
     positions = {assembly_optics.PREFIX + joint.joint_name: 0.0 for joint in joints}
-    request = align.AlignmentRequest(optics.LINES[-1][1], optics.REFLECTIONS[0].spacing_a, 1, 0.05)
+    request = align.AlignmentRequest(optics.LINES[-1][1], reflections[0].spacing_a, 1, 0.05)
     followers = controls.read_followers()
     rig = assembly_optics.alignment_rig(joints, followers, scene=scene)
     poses = align.find_starting_poses(context, spectrometer, rig, positions, request, Event())
     assert poses
-    pose = next(pose for pose in poses if optics.REFLECTIONS[pose.reflection].label == "Ge(331)")
+    pose = next(pose for pose in poses if reflections[pose.reflection].label == "Ge(331)")
     assert pose.alignment.before.hits == (0, 0, 0, 0)
     assert pose.alignment.after.signal_rank() == (4, 4)
     assert pose.alignment.target[assembly_optics.AXES.index(assembly_optics.DETECTOR_X)] >= -6.5
     _, _, traces = spectrometer.trace(
-        context, request.energy_ev, optics.REFLECTIONS[pose.reflection].spacing_a,
+        context, request.energy_ev, reflections[pose.reflection].spacing_a,
         1, request.half_width_deg,
     )
     assert all(not len(trace.weights) for trace in traces)
 
 
-def test_starting_poses_keep_partial_signal_and_rank_complete_coverage_first(optics, monkeypatch):
-    request = align.AlignmentRequest(optics.LINES[0][1], optics.REFLECTIONS[0].spacing_a, 1, 0.05)
+def test_starting_poses_keep_partial_signal_and_rank_complete_coverage_first(
+    optics, reflections, monkeypatch,
+):
+    request = align.AlignmentRequest(optics.LINES[0][1], reflections[0].spacing_a, 1, 0.05)
     image = np.zeros((1, 1))
     center, rms = np.zeros(2), np.ones(2)
     before = align.AlignmentImage(image, None, None, (0,) * 4, (0,) * 4)
@@ -207,9 +253,9 @@ def test_starting_poses_keep_partial_signal_and_rank_complete_coverage_first(opt
     def search(_context, _optics, _rig, _positions, trial, _cancel, *, find_signal, clearance):
         assert find_signal and clearance is None
         tested.append(trial.spacing_a)
-        if trial.spacing_a == optics.REFLECTIONS[0].spacing_a:
+        if trial.spacing_a == reflections[0].spacing_a:
             hits = (1000, 1000, 0, 0)
-        elif trial.spacing_a == optics.REFLECTIONS[1].spacing_a:
+        elif trial.spacing_a == reflections[1].spacing_a:
             hits = (80,) * 4
         else:
             return None
@@ -217,13 +263,15 @@ def test_starting_poses_keep_partial_signal_and_rank_complete_coverage_first(opt
         return align.AlignmentResult((), (), request.target_mm, before, after)
 
     monkeypatch.setattr(align, "find_alignment", search)
-    spectrometer = Mock(reflections=optics.REFLECTIONS, shortlist_angle_deg=79.0)
+    spectrometer = Mock(reflections=reflections, shortlist_angle_deg=79.0)
     progress = []
     poses = align.find_starting_poses(
         Mock(), spectrometer, Mock(), {}, request, Event(), progress=progress.append,
     )
-    assert progress == [(1, 4, 0), (2, 4, 10), (3, 4, 16), (4, 4, 1)]
-    assert tested == [optics.REFLECTIONS[index].spacing_a for _, _, index in progress]
+    assert [(step, total, reflections[index].label) for step, total, index in progress] == [
+        (1, 4, "Ge(620)"), (2, 4, "Si(531)"), (3, 4, "Ge(531)"), (4, 4, "Si(440)"),
+    ]
+    assert tested == [reflections[index].spacing_a for _, _, index in progress]
     assert [pose.reflection for pose in poses] == [1, 0]
     assert [pose.alignment.after.signal_rank() for pose in poses] == [(4, 4), (2, 2)]
 
@@ -260,7 +308,8 @@ def test_starting_poses_keep_partial_signal_and_rank_complete_coverage_first(opt
     ids=["Fe-center", "Fe-offset", "Mn-offset"],
 )
 def test_auto_align_moves_each_crystal_in_a_private_context(
-    optics, assembly_optics, cad_spectrometer, line, reflection, target, max_error, x_limited,
+    optics, reflections, assembly_optics, cad_spectrometer,
+    line, reflection, target, max_error, x_limited,
 ):
     scene, context, spectrometer, package = cad_spectrometer
     controls = import_module("controls")
@@ -270,7 +319,7 @@ def test_auto_align_moves_each_crystal_in_a_private_context(
     prefix = assembly_optics.PREFIX
     positions = {prefix + joint.joint_name: 0.0 for joint in joints}
     followers = controls.read_followers()
-    energy, spacing = optics.LINES[line][1], optics.REFLECTIONS[reflection].spacing_a
+    energy, spacing = optics.LINES[line][1], reflections[reflection].spacing_a
     request = align.AlignmentRequest(energy, spacing, 1, 0.05, target)
     plant_context = scene.plant.GetMyContextFromRoot(context)
     original_positions = scene.plant.GetPositions(plant_context).copy()
@@ -320,9 +369,9 @@ def test_auto_align_moves_each_crystal_in_a_private_context(
     np.testing.assert_allclose(rms, result.after.rms_mm)
 
 
-def test_search_skips_impossible_bragg_and_rejects_an_off_chip_target(optics):
+def test_search_skips_impossible_bragg_and_rejects_an_off_chip_target(optics, reflections):
     energy = optics.LINES[9][1]  # Ti Kβ1,3 with Ge(620) has no real Bragg angle.
-    spacing = optics.REFLECTIONS[0].spacing_a
+    spacing = reflections[0].spacing_a
     forbidden = align.AlignmentRequest(energy, spacing, 1, 0.05)
     # Neither case should touch a scene or evaluate any ray traces.
     context, spectrometer, rig = Mock(), Mock(), Mock()
@@ -335,7 +384,9 @@ def test_search_skips_impossible_bragg_and_rejects_an_off_chip_target(optics):
     spectrometer.trace.assert_not_called()
 
 
-def test_planner_compares_detector_coverage_over_the_published_fe_band(optics, cad_spectrometer):
+def test_planner_compares_detector_coverage_over_the_published_fe_band(
+    reflections, cad_spectrometer,
+):
     scene, context, spectrometer, _ = cad_spectrometer
     plant_context = scene.plant.GetMyContextFromRoot(context)
     original_positions = scene.plant.GetPositions(plant_context).copy()
@@ -346,7 +397,7 @@ def test_planner_compares_detector_coverage_over_the_published_fe_band(optics, c
     assert energies[0] == pytest.approx(7030.0)
     assert energies[-1] == pytest.approx(7125.0)
     fe = comparisons[0]
-    assert optics.REFLECTIONS[fe.reflection].label == "Ge(620)"
+    assert reflections[fe.reflection].label == "Ge(620)"
     assert fe.bragg_deg == pytest.approx(79.05, abs=0.01)
     assert len(fe.points) == len(energies)
     assert any(0 < p.capture < 0.8 for sample in fe.points for p in sample)
@@ -354,14 +405,16 @@ def test_planner_compares_detector_coverage_over_the_published_fe_band(optics, c
     assert hits
     assert len({round(p.v_mm, 1) for p in hits}) > 2
     assert all(0 < p.edge_mm < 17.6 for p in hits)
-    forbidden = next(c for c in comparisons if optics.REFLECTIONS[c.reflection].label == "Ge(642)")
+    forbidden = next(c for c in comparisons if reflections[c.reflection].label == "Ge(642)")
     assert all(
         p.capture == plan.Coverage.NO_BRAGG_ANGLE for sample in forbidden.points for p in sample
     )
 
 
-def test_planner_evaluates_a_single_line_and_does_not_rank_by_hit_count(optics):
-    spectrometer = Mock(reflections=optics.REFLECTIONS, crystal_labels=("1", "2", "3", "4"))
+def test_planner_evaluates_a_single_line_and_does_not_rank_by_hit_count(optics, reflections):
+    by_label = {preset.label: preset for preset in reflections}
+    presets = tuple(by_label[name] for name in ("Ge(331)", "Si(400)", "Ge(620)"))
+    spectrometer = Mock(reflections=presets, crystal_labels=("1", "2", "3", "4"))
     trace = Mock(spec=optics.CrystalTrace)
     trace.accepted = 20
     trace.weights = np.ones(16)
@@ -370,7 +423,7 @@ def test_planner_evaluates_a_single_line_and_does_not_rank_by_hit_count(optics):
     energy = 4952.2
     energies, rows = plan.compare_reflections(spectrometer, Mock(), energy, 0, 0, 0.05)
     assert energies == (energy,)
-    assert optics.REFLECTIONS[rows[0].reflection].label == "Ge(331)"
+    assert presets[rows[0].reflection].label == "Ge(331)"
     assert rows[0].geometry_rank() == pytest.approx((1, 4, 9.2))
     assert spectrometer.trace.call_count == 2  # Ge(331) and Si(400) both satisfy Bragg.
     with pytest.raises(ValueError, match="positive energy interval"):

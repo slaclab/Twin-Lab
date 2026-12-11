@@ -10,12 +10,12 @@ from pydrake.systems.framework import Context
 
 from twin_lab.scene import DrakeScene
 from twin_lab.spectroscopy import (
-    REFLECTIONS,
     Aperture,
     CrystalTrace,
     Detector,
     bragg_angle,
     cylinder_aperture,
+    load_reflections,
     trace_crystal,
 )
 from twin_lab.spectroscopy_align import AlignmentAxis, AlignmentRig
@@ -139,7 +139,7 @@ def load_apertures() -> tuple[list[Aperture], Detector]:
 
 class Spectrometer:
     crystal_labels = ("1", "2", "3", "4")
-    reflections = REFLECTIONS
+    reflections = load_reflections()
     shortlist_angle_deg = 79.0  # Near the demonstrated 250 mm Fe and Co setups.
 
     def __init__(self, scene: DrakeScene, context: Context):

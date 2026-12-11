@@ -26,7 +26,8 @@ def view(package: Path, *, once: bool = False, spectroscopy: bool = False) -> No
         with spectroscopy_page(detector_panel(
             alignment_rig(read_controls(package), read_followers()),
             crystal_labels=Spectrometer.crystal_labels, reflections=Spectrometer.reflections,
-            root=SPECTROSCOPY_ROOT, model_note="250 mm CAD geometry.",
+            root=SPECTROSCOPY_ROOT,
+            model_note="The preview always uses a 250 mm crystal bending radius.",
         )):
             _view(package, once=once, spectroscopy=True)
     else:

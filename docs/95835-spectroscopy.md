@@ -96,6 +96,13 @@ brighter image does not mean more signal.
 - For a measured line or a sample-specific valence-to-core feature, select
   **Custom energy** and set **Custom emission energy (eV)** in Meshcat. The
   [NIST-based presets][nist] are nominal energies, not measured sample peaks.
+- Edit the generic [analyzer crystal catalog](../config/analyzer-crystals.yaml)
+  and restart the preview to change the catalog presets. The selector groups
+  rows with the same reflection into one choice, without listing catalog
+  radii. The first reflection is selected at launch. Diffraction uses the
+  selected energy and d-spacing; every choice uses the same 250 mm bending
+  radius. Catalog radii, example emission lines, and tabulated angles are
+  for reference only. Additional simulation reflections are still available.
 - Named reflections already specify their lattice planes and use order 1.
   To enter a different spacing and order, select **Custom d-spacing / order**,
   set **Custom d-spacing (angstrom)** and **Custom Bragg order**, then use
@@ -105,9 +112,8 @@ brighter image does not mean more signal.
   The Co setup notes list **Si(533)** for K&beta;1,3 (~7649 eV) and
   **Ge(444)** for valence-to-core K&beta;2,5 (~7705 eV), both at 250 mm
   radius. The Mn **Si(440)** precedent is from a [different, 16-crystal
-  LCLS instrument][mn-precedent]. None of these entries confirms what is
-  installed or available. Custom d-spacing changes diffraction, not crystal
-  curvature: a 500 mm analyzer is not represented by this model.
+  LCLS instrument][mn-precedent]. Neither the references nor the catalog
+  confirms what is installed or available.
 
 ## Before taking a result to the beamline
 

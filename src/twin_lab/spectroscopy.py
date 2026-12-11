@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Literal, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
+
+from .paths import REPOSITORY_ROOT
 
 # Reference energies: NIST KL3, KM2,3 and KM4,5, rounded to 0.1 eV.
 LINES = (
@@ -35,6 +38,7 @@ class ReflectionPreset:
     source_url: str | None = None
     published_xcs_band_ev: tuple[float, float] | None = None
     reference_energies_ev: tuple[float, ...] = ()
+    catalog_radii_mm: tuple[float, ...] = ()
 
     def matches_reference(self, energy_ev: float) -> bool:
         band = self.published_xcs_band_ev
@@ -64,35 +68,82 @@ def cubic_reflection(
     )
 
 
-# The indices specify allowed diamond-cubic reflections at n=1, not mounting cuts.
-# Every preset uses the same 250 mm CAD curvature.
-REFLECTIONS = (
-    cubic_reflection(
-        "Ge", (6, 2, 0), "Published XCS Fe setup",
-        "https://doi.org/10.3390/molecules29102323", (7030, 7125),
-    ),
-    cubic_reflection(
-        "Si", (4, 4, 0), "LCLS Mn precedent (16-crystal)",
-        "https://biology-lcls.slac.stanford.edu/capabilities/spectroscopy",
-    ),
+_SETUP_REFERENCES = {
+    preset.label: preset for preset in (
+        cubic_reflection(
+            "Ge", (6, 2, 0), "Published XCS Fe setup",
+            "https://doi.org/10.3390/molecules29102323", (7030, 7125),
+        ),
+        cubic_reflection(
+            "Si", (4, 4, 0), "LCLS Mn precedent (16-crystal)",
+            "https://biology-lcls.slac.stanford.edu/capabilities/spectroscopy",
+        ),
+        cubic_reflection("Si", (5, 3, 3), "Co K\u03b2 setup notes", note_energy_ev=7649),
+        cubic_reflection("Ge", (4, 4, 4), "Co valence-to-core setup notes", note_energy_ev=7705),
+    )
+}
+
+# Keep the existing non-catalog choices, including higher-order planes at n=1.
+_ADDITIONAL_REFLECTIONS = (
     cubic_reflection("Ge", (5, 1, 1)),
-    cubic_reflection("Ge", (3, 3, 1)),
     cubic_reflection("Ge", (6, 4, 2)),
-    cubic_reflection("Si", (5, 3, 3), "Co K\u03b2 setup notes", note_energy_ev=7649),
-    cubic_reflection("Ge", (4, 4, 4), "Co valence-to-core setup notes", note_energy_ev=7705),
+    _SETUP_REFERENCES["Ge(444)"],
     cubic_reflection("Si", (4, 0, 0)),
     cubic_reflection("Si", (4, 2, 2)),
     cubic_reflection("Si", (5, 1, 1)),
     cubic_reflection("Si", (5, 3, 1)),
     cubic_reflection("Si", (4, 4, 4)),
-    cubic_reflection("Si", (6, 2, 0)),
     cubic_reflection("Si", (7, 1, 1)),
     cubic_reflection("Ge", (4, 2, 2)),
-    cubic_reflection("Ge", (4, 4, 0)),
     cubic_reflection("Ge", (5, 3, 1)),
     cubic_reflection("Ge", (5, 3, 3)),
     cubic_reflection("Ge", (7, 1, 1)),
 )
+
+
+def load_reflections(
+    path: Path = REPOSITORY_ROOT / "config" / "analyzer-crystals.yaml",
+) -> tuple[ReflectionPreset, ...]:
+    """Load named optical presets; catalog radii do not change the traced geometry."""
+    import yaml
+
+    with path.open(encoding="utf-8") as stream:
+        data = yaml.safe_load(stream)
+    if not isinstance(data, dict) or data.get("schema") != "twin-lab-analyzer-crystals/v1":
+        raise ValueError(f"{path}: expected schema twin-lab-analyzer-crystals/v1")
+    rows = data.get("crystals")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError(f"{path}: crystals must be a non-empty list")
+
+    presets: dict[str, ReflectionPreset] = {}
+    for index, row in enumerate(rows, start=1):
+        context = f"{path}: crystal entry {index}"
+        if not isinstance(row, dict):
+            raise ValueError(f"{context} must be a mapping")
+        label = row.get("reflection")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError(f"{context}: reflection must be a non-empty string")
+        label = label.strip()
+        spacing = row.get("d_spacing_a")
+        radius = row.get("radius_mm")
+        for field, value in (("d_spacing_a", spacing), ("radius_mm", radius)):
+            if type(value) not in (int, float) or not (math.isfinite(value) and value > 0):
+                raise ValueError(f"{context}: {field} must be a positive, finite number")
+
+        preset = presets.get(label)
+        if preset is not None and preset.spacing_a != spacing:
+            raise ValueError(f"{context}: conflicting d_spacing_a for {label}")
+        if preset is None:
+            preset = _SETUP_REFERENCES.get(label) or ReflectionPreset(label, spacing)
+        radii = tuple(sorted({*preset.catalog_radii_mm, radius}))
+        presets[label] = replace(preset, spacing_a=spacing, catalog_radii_mm=radii)
+
+    return (
+        *presets.values(),
+        *(preset for preset in _ADDITIONAL_REFLECTIONS if preset.label not in presets),
+    )
+
+
 HC_EV_ANGSTROM = 12398.419843
 PIXEL_PITCH_M = 50e-6
 ACTIVE_PIXELS = (768, 704)

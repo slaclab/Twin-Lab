@@ -272,7 +272,7 @@ def detector_panel[PoseT](
     }
     return (Path(__file__).parent / "assets" / "spectroscopy_panel.html").read_text(
         encoding="utf-8"
-    ).replace("__OPTIONS__", json.dumps(options))
+    ).replace("__OPTIONS__", json.dumps(options).replace("<", "\\u003c"))
 
 
 @contextmanager

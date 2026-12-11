@@ -1,0 +1,38 @@
+schema: twin-lab-analyzer-crystals/v1
+# Generic analyzer crystal specifications. Vendor, quantity and location are
+# intentionally not recorded. Restart the 95835 preview after editing.
+#
+# reflection:        material and Miller indices of the diffracting planes
+# radius_mm:         catalog bending radius (does not change the CAD geometry)
+# lines:             commonly used emission lines
+# bragg_angle_deg:   nominal Bragg angle(s) for those lines, when known
+# d_spacing_a:       lattice plane spacing in angstrom (Si a=5.4310, Ge a=5.6579,
+#                    LiNbO3 hexagonal a=5.148, c=13.863)
+# notes:             extra specs
+# Rows with the same reflection must have the same d_spacing_a. The first
+# reflection is selected at launch.
+crystals:
+  - {reflection: Ge(620), radius_mm: 250, d_spacing_a: 0.8945925387, lines: [Fe Kb], bragg_angle_deg: 79}
+  - {reflection: Ge(620), radius_mm: 500, d_spacing_a: 0.8945925387, lines: [Fe Kb]}
+  - {reflection: Si(440), radius_mm: 500, d_spacing_a: 0.9600742322, lines: [Mn Kb]}
+  - {reflection: Si(111), radius_mm: 250, d_spacing_a: 3.1356, lines: [Cu Ka]}
+  - {reflection: Si(111), radius_mm: 500, d_spacing_a: 3.1356, lines: [Cr Kb, Cu Ka]}
+  - {reflection: Si(111), radius_mm: 1000, d_spacing_a: 3.1356, lines: [Cr Kb, Cu Ka]}
+  - {reflection: Si(220), radius_mm: 500, d_spacing_a: 1.9201, lines: [Mn Kb]}
+  - {reflection: Si(220), radius_mm: 1000, d_spacing_a: 1.9201, lines: [Mn Kb]}
+  - {reflection: Si(533), radius_mm: 250, d_spacing_a: 0.8282197355, lines: [Co Kb], bragg_angle_deg: 78.1}
+  - {reflection: Si(551), radius_mm: 250, d_spacing_a: 0.7605, lines: [Ni Kb], bragg_angle_deg: 80.5}
+  - {reflection: Si(551), radius_mm: 500, d_spacing_a: 0.7605, lines: [Ni Kb, Pt L1], bragg_angle_deg: [80.5, 80.7]}
+  - {reflection: Si(553), radius_mm: 250, d_spacing_a: 0.7071, lines: [Cu Kb, Ir L1], bragg_angle_deg: [80.1, 72]}
+  - {reflection: Si(620), radius_mm: 250, d_spacing_a: 0.8587164986, lines: [Ni Ka], bragg_angle_deg: 75.1}
+  - {reflection: Ge(111), radius_mm: 250, d_spacing_a: 3.2666, lines: [Mn Ka, Co Kb, Zn Kb], bragg_angle_deg: 82}
+  - {reflection: Ge(111), radius_mm: 500, d_spacing_a: 3.2666, lines: [Co Kb], bragg_angle_deg: 82.9}
+  - {reflection: Ge(331), radius_mm: 500, d_spacing_a: 1.2980112807, lines: [Ti Kb, V Ka]}
+  - {reflection: Ge(440), radius_mm: 250, d_spacing_a: 1.0001848643, lines: [Fe Ka]}
+  - {reflection: LiNbO3(110), radius_mm: 250, d_spacing_a: 2.574, lines: [Ru La1, Mo valence], bragg_angle_deg: 70.5}
+  - {reflection: LiNbO3(110), radius_mm: 500, d_spacing_a: 2.574, lines: [S Kb], bragg_angle_deg: 77, notes: spurious signal}
+  - {reflection: LiNbO3(01-4), radius_mm: 250, d_spacing_a: 2.7362, lines: [S Ka], bragg_angle_deg: 79}
+  - {reflection: LiNbO3(01-4), radius_mm: 500, d_spacing_a: 2.7362, lines: [S Ka], bragg_angle_deg: 79}
+  - {reflection: LiNbO3(23-4), radius_mm: 250, d_spacing_a: 0.981, lines: [Fe Ka, Mn Kb], bragg_angle_deg: 81}
+  - {reflection: LiNbO3(-123), radius_mm: 250, d_spacing_a: 2.2487, lines: [Pd La, "Ru Lb2,15"], bragg_angle_deg: [78.9, 78.7]}
+  - {reflection: LiNbO3(404), radius_mm: 250, d_spacing_a: 1.0611, lines: [Mn Ka], bragg_angle_deg: 82.5}
