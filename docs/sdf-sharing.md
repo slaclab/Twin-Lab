@@ -38,7 +38,7 @@ load_in_matlab
 Equivalent direct import:
 
 ```matlab
-robot = importrobot("dsg_000040389_43841_stage_stack.sdf", ...
+robot = importrobot("dsg_000040389_43841_stage_stack_matlab.sdf", ...
                     "DataFormat", "row");
 show(robot, "Visuals", "on", "Collisions", "off");
 ```
@@ -58,18 +58,17 @@ uv run slac-view \
   exports/DSG-000040389.43841-stage-stack.sdf-package/dsg_000040389_43841_stage_stack.sdf
 ```
 
-The package has a welded assembly base and 22 scalar joint positions, 16 prismatic
-and 6 revolute. The normal
-export carries visual geometry but no collision geometry, so it stays fast. It
+The package has a welded assembly base; joint counts depend on the reviewed
+inventory and revision. Inspect the exported joint metadata for the chosen
+package. The normal export carries visual geometry but no collision geometry. It
 ships two matched SDFs: the canonical one references OBJ meshes because Drake's
 Meshcat cannot render STL, and `_matlab.sdf` references the same geometry as
 binary STL for MATLAB. `load_in_matlab.m` already points at the right one.
 
 ## Collision export status
 
-`--with-collisions` exists for development experiments, but it is not the normal
-sharing path. Drake convex-hulls OBJ collision meshes. A whole rigid group can
-contain several separated or concave CAD parts, so one hull creates large false
-interferences. Before collision results are useful, meshes must be separated into
-reviewed per-part convex pieces and expected mechanical interfaces must be
-filtered.
+`--with-collisions` is an authoring option, not a substitute for a reviewed
+collision artifact. A single hull around a concave or separated rigid group can
+produce false interferences. The published collision workflow uses reviewed
+per-part convex decomposition and collision filters; see
+[artifact bundles](artifact-bundles.md) for building and validating it.

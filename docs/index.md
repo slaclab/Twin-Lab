@@ -1,6 +1,8 @@
 # Documentation
 
 - [Change log](../CHANGELOG.md): chronological workflow updates and PR references.
+- [Maintainer handoff](handoff.md): starting points, preservation boundaries,
+  verification limits, and open decisions for the receiving team.
 - [Two-side comparison](comparison.md): compare exact CAD/bundles or selected
   software worktrees with offline preflight and independent viewers.
 - [Cache regression automation](cache-ci.md): scoped CI coverage, isolated fixture
@@ -18,6 +20,9 @@
   graphite analyzer pose for the three polycapillary paths.
 - [CAD review workflow](cad-review.md): import STEP, inspect occurrence
   references, and maintain the reviewed stage inventory.
+- [Team workflow guide](confluence-twin-lab-guide.md): detailed setup, review,
+  replay, and collision-analysis instructions.
+- [Rocky Linux 9 setup](rocky-9.md): platform-specific prerequisites and limits.
 - [SDF sharing](sdf-sharing.md): build the portable package and load it in Drake
   or MATLAB Robotics System Toolbox.
 

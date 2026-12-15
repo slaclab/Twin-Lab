@@ -3,6 +3,17 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - maintainer handoff
+
+- Add a maintainer handoff entry point covering receiving-device checks,
+  preservation boundaries, open decisions and the limits of existing evidence.
+- Correct stale storage, collision-build, SDF sharing and Rocky setup guidance;
+  distinguish published-bundle startup from explicit geometry generation.
+- Rehearse a parent interruption with a live CoACD worker in isolated storage:
+  the job reported interrupted and refused retry while the worker was alive.
+  After terminating that worker, explicit recovery and resume succeeded without
+  retessellation. Record the test's native-boundary and hardware-failure limits.
+
 ## Unreleased - native build-resume rehearsal
 
 - Exercise real STEP generation/import, tessellation, native CoACD and SDF

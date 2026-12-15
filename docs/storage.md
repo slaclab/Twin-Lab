@@ -1,12 +1,13 @@
 # Durable geometry storage
 
-## Scope and rollout
+## Scope
 
 The durable store protects **installed, validated artifact bundles** from checkout
 cleanup and lets compatible worktrees reuse the same geometry bytes. It does not
-move working tessellations, unfinished builds, or arbitrary exports. Those still
-need intentional preservation; persistent/resumable build jobs are a separate
-follow-up. No assembly-specific 95835 behavior is changed.
+move existing working tessellations, unfinished builds, or arbitrary exports.
+New explicit artifact builds use persistent local jobs under the storage root;
+they require their own intentional preservation and are not published or
+included in bundle recovery archives. See [build jobs and recovery](artifact-bundles.md#revise-cad-intentionally).
 
 Use [the change log](../CHANGELOG.md) for the chronology and
 [artifact bundles](artifact-bundles.md) for authoring and publication.
@@ -29,6 +30,7 @@ twin-lab/
   artifacts/<bundle-id>/       verified, read-only installed files
   archives/<archive-sha>.tar.gz verified, read-only recovery archives
   references/<bundle-id>.json  local references pointing to retained archives
+  build-jobs/<job-id>/          local resumable artifact-build workspace
 ```
 
 Bundle IDs identify contents, not branches. Archive SHA-256 identifies the exact
@@ -302,7 +304,7 @@ Back up both `archives/` and `references/` to retain this restoration path.
 The read-only inventory's `present-unverified` status is not proof of integrity,
 backup availability, or safe deletion.
 
-## Validation and remaining work
+## Validation and limits
 
 Focused tests cover unchanged legacy startup, independent migration copies,
 source preservation, reproducible archive identity, retained-archive restoration,
@@ -329,7 +331,8 @@ baseline (15,258 payload files) and November revision (15,135 payload files) on
 pinned archive SHA-256 and all files, and cleaned up the temporary installation.
 These results do not certify unpublished bundles or future network availability.
 
-Still separate: persistent/resumable build workspaces, cleanup of mutable caches
-or recovery archives, automated external backup checks, and the revision-comparison
-launcher. The dependent [cache-cleanup feature](cache-cleanup.md) adds cooperating
-viewer protection and intentional installation cleanup.
+The [comparison launcher](comparison.md) and [persistent build jobs](artifact-bundles.md#revise-cad-intentionally)
+are available separately. [Cache cleanup](cache-cleanup.md) protects cooperating
+viewers and supports intentional installation cleanup; it does not clean mutable
+caches, build jobs, or recovery archives. External backups still require an
+independent verification process.
