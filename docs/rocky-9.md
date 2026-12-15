@@ -55,11 +55,13 @@ ldd .venv/lib/python3.13/site-packages/OCP/OCP*.so | grep "not found"
 The `OCP` wheel is a manylinux build, so the distribution itself is not a
 compatibility concern. Rocky 9's glibc 2.34 is well above the wheel's baseline.
 
-## Fetch the CAD from Git LFS
+## Fetch CAD from Git LFS for authoring
 
-The STEP files are stored in Git LFS. If `git lfs install` did not run before the
-clone, the working tree holds 130-byte text pointers instead of CAD, and the
-error names a parser problem rather than a missing file:
+STEP files are stored in Git LFS. Published geometry can be run with LFS
+pointers, as described in the [quick start](../README.md#collision-viewer-quick-start-published-geometry);
+only fetch the raw CAD when an authoring workflow needs it. If the working tree
+holds pointers instead of CAD, some authoring commands can report a parser
+problem:
 
 ```text
 ValueError: Failed to read STEP file: cad/DSG-000046520/source.stp
@@ -79,7 +81,7 @@ Confirm real geometry rather than pointers:
 ls -lh cad/*/source.stp
 ```
 
-Expect roughly 89M and 7.2M. Anything near 130 bytes is still a pointer.
+Files near 130 bytes are pointers, not the underlying STEP geometry.
 
 ## Create the environment and verify
 
@@ -88,7 +90,9 @@ uv sync --all-extras
 uv run pytest -q
 ```
 
-The full suite is 114 tests and needs no CAD cache; it builds what it needs.
+The full suite is broader than the [scoped cache regression gate](cache-ci.md)
+and can require additional CAD inputs or system resources. Check failures and
+available inputs rather than assuming a fixed test count.
 
 ## Under WSL with interop disabled
 
@@ -101,25 +105,12 @@ Two consequences:
 - The viewers do not open a browser tab by themselves. They print the URL
   instead, along with a LAN address, and `gio: Operation not supported` on the
   fallback attempt is harmless. Click the printed `http://localhost:7000`.
-- `wsl.exe` cannot be used to reach a sibling distro. To move a decomposition
-  cache from an Ubuntu distro on the same host, stage it through the shared
-  Windows drive, which both distros can see:
-
-  ```bash
-  # in the Ubuntu distro
-  tar -C ~/clones/Twin-Lab -czf /mnt/c/temp/twin-lab-cache.tgz .cache/twin_lab
-
-  # in the Rocky distro
-  tar -xzf /mnt/c/temp/twin-lab-cache.tgz -C ~/clones/Twin-Lab
-  ```
-
-  Use `tar` rather than a recursive copy. The decomposition is thousands of small
-  hull OBJs and writing them individually across the 9p `/mnt/c` mount is slow.
-
-A transferred cache stays valid across distros. Nothing machine-specific is
-recorded: `CACHE_ROOT` is resolved relative to the repository, manifests store
-bare file names, and staleness falls back to comparing `source_sha256` when
-timestamps do not survive the copy.
+- `wsl.exe` cannot be used to reach a sibling distro. Prefer fetching and
+  verifying a published bundle in the receiving distro using the
+  [fresh-device checklist](storage.md#fresh-device-checklist). Local authoring
+  caches and build jobs are not automatically synchronized, and build jobs
+  depend on their original paths and environment. Preserve and inspect any
+  existing caches before moving or deleting them.
 
 To enable interop instead, add the following to `/etc/wsl.conf` in the distro and
 run `wsl --shutdown` from Windows:

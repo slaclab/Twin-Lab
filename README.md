@@ -90,6 +90,8 @@ Inspect local storage with `uv run slac-cache list` or get totals with
 or delete geometry. See [local storage reporting](docs/artifact-bundles.md#inspect-local-storage-without-changing-it)
 for JSON output, alternate storage roots, and the meaning of allocated sizes.
 Use [the change log](CHANGELOG.md) to follow workflow updates.
+For project ownership and known handoff limits, see the
+[maintainer handoff](docs/handoff.md).
 For intentional space reclamation, see the [protected cache-cleanup workflow](docs/cache-cleanup.md):
 pin important bundles, inspect a read-only plan, quarantine/undo first, and purge
 only a selected installation with independently verified local recovery data.
@@ -830,7 +832,9 @@ to take that error back off the pairs in front of you.
 | `hull` | One convex hull per part mesh | Fast, but a hull of a concave part such as the enclosure fills its interior, so it reports contact everywhere. Useful only as a smoke test |
 | `convex` | CoACD convex decomposition, one `<collision>` per hull with `<drake:declare_convex/>` | Default for the viewer. Tracks true concavity, so clearance numbers are meaningful |
 
-The viewer builds `convex` geometry for you, so nothing extra is required.
+Published bundles already contain the reviewed `convex` geometry; the viewer
+downloads or loads that bundle and does not build it. To generate geometry for a
+new review, use an explicit [artifact build](docs/artifact-bundles.md#revise-cad-intentionally).
 
 **Optional**, only when you want a collision-enabled SDF package rather than the
 viewer:

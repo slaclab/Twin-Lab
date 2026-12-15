@@ -602,7 +602,17 @@ Only proceed when geometry and kinematics have passed review. Confirm enclosures
 
 CoACD decomposes concave parts into convex pieces usable by Drake's proximity queries. This can take an hour or longer on large assemblies. Plan the run, keep the computer powered, and avoid launching duplicate builds. Monitor the terminal rather than refreshing the browser repeatedly.
 
-For the normal motion-review workflow, the collision viewer prepares the required collision geometry automatically:
+For a new review, explicitly build and inspect the collision artifact first.
+Choose a new archive path; this may perform expensive tessellation and
+decomposition:
+
+```bash
+uv run slac-artifacts build cad/DSG-NEW/reviews/assembly.inventory.yaml --archive exports/artifacts/DSG-NEW-review.tar.gz --workers 2
+```
+
+See [artifact build, recovery, and publication](artifact-bundles.md#revise-cad-intentionally)
+before sharing the result. The collision viewer loads a matching built or
+published bundle; it does not generate geometry on startup:
 
 ```bash
 uv run slac-collision cad/DSG-NEW/reviews/assembly.inventory.yaml
@@ -620,7 +630,9 @@ uv run slac-collision cad/DSG-000040389/reviews/43841-stage-stack.inventory.yaml
 uv run slac-static-review cad/DSG-NEW/source.stp --recipe cad/DSG-NEW/reviews/static-review.yaml --decompose --workers 2 --no-view
 ```
 
-This prepares hulls, not a validated motion model. Cache compatibility depends on the build path and settings; do not assume it eliminates every subsequent collision-viewer build.
+This prepares hulls, not a validated motion model or an installed collision
+artifact. Cache compatibility depends on the build path and settings; do not
+assume it eliminates a subsequent explicit artifact build.
 
 ### Interpret Clearance Results
 

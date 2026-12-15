@@ -332,8 +332,9 @@ uv run python -m twin_lab.build_workspace list
 `active` means the exclusive job lock is held, `interrupted` means a build
 terminated without recording an outcome, and `completed` means bundle capture
 completed, not that installation or reference publication succeeded. Status is
-a point-in-time observation. An interrupted job is deliberately not reused
-automatically: orphaned CoACD workers may still be writing after the parent dies.
+a point-in-time observation. **`interrupted` does not mean all workers have
+exited**: orphaned CoACD workers may still be writing after the parent dies.
+An interrupted job is deliberately not reused automatically.
 First verify **all** processes from that build have exited; then acknowledge that
 fact and retry the original build:
 
@@ -341,8 +342,9 @@ fact and retry the original build:
 uv run python -m twin_lab.build_workspace recover FULL_JOB_ID --confirm-stopped
 ```
 
-Recovery refuses a held lock. Do not recover while old workers remain; doing so
-can corrupt the workspace. Locks require a filesystem supporting POSIX `flock`
+Recovery refuses a held lock but does not independently verify worker termination:
+`--confirm-stopped` is the operator's attestation. Do not recover while old
+workers remain; doing so can corrupt the workspace. Locks require a filesystem supporting POSIX `flock`
 and cooperating processes; do not edit jobs while building. Jobs are not
 automatically evicted, and may consume substantial space. Generator identity
 does not fingerprint native libraries replaced in place under the same version
@@ -389,6 +391,21 @@ The fixture was static, with zero DOFs. This verifies recovery after completed
 checkpoints, not interruption inside native tessellation/CoACD, orphan-worker
 recovery, disk failure, or large moving assemblies. Test copies were removed
 after validation; original caches and published bundles were not changed.
+
+### Live-worker interruption rehearsal, 2026-12-15
+
+A second isolated two-box STEP build used real tessellation and CoACD with one
+worker. Rehearsal instrumentation paused the worker after entering the CoACD
+call wrapper and before it returned, then killed the build parent. The worker
+was still alive and stopped while the job listed as `interrupted`; an immediate
+retry was refused. After the owned worker was terminated and confirmed stopped,
+explicit recovery and retry succeeded without repeating tessellation. The
+installed result validated, and Drake loaded two proximity geometries.
+
+The instrumentation does not prove the exact C-level instruction at the
+interruption. This static fixture does not establish safe recovery while an
+orphan is still writing, or certify power loss, disk failure, or large moving
+assemblies. The operator confirmation remains essential.
 
 ## Publish to GitHub Releases
 
