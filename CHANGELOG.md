@@ -177,6 +177,14 @@ Entries do not replace the commit history or PR validation records.
 - See [storage design, migration, and recovery](docs/storage.md) for exact policies
   and follow-ups.
 
+## Unreleased - Pillow dependency update
+
+- Update the locked transitive Pillow dependency from 12.3.0 to 13.0.0.
+  At review time, all 43 open Pillow alerts listed 13.0.0 as their first
+  patched version; GitHub's alert status must be checked again after merging.
+- Validate the scoped regression suite and SDF compiler, plus Pillow and
+  Matplotlib PNG handling. This does not constitute a full security audit.
+
 ## 2026-12-02 - read-only cache inventory
 
 Merged through [PR #24](https://github.com/slaclab/Twin-Lab/pull/24).
