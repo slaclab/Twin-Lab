@@ -57,5 +57,29 @@ and [documentation index](index.md).
   detector adapter identity and attachment also need review:
   [issue #38](https://github.com/slaclab/Twin-Lab/issues/38).
 
+## 43841 bundle trace, 2026-12-15
+
+The following observations were made from the manifests and SDFs saved inside
+the complete published baseline (`4a977e1d...`) and November (`e7fc3f22...`)
+bundles. They do not establish physical clearance or replace a CAD review.
+
+- In [#37](https://github.com/slaclab/Twin-Lab/issues/37), baseline `P060`
+  and November `P064` name `SL170101-00161`; baseline `P1093` and November
+  `P1098` name `REF__mo26110087__EpixFlexCircuit`. Their saved occurrence paths
+  are outside the focused 43841 subassembly, but the model deliberately
+  includes some outside geometry. None of these four refs was recovered from
+  the corresponding SDF's collision names by the viewer's `part_of` function.
+  The flagged ignore entries therefore do not match those serialized collision
+  names. The same refs were absent from the `o` object names in all visual
+  OBJs referenced by those SDFs. Equivalent geometry under other names or
+  omission of needed parts remains unverified. A clear report is not evidence
+  of clearance for them.
+- In [#38](https://github.com/slaclab/Twin-Lab/issues/38), all three adapter
+  candidates have collision geometry in both SDFs. `DSG-000112061` is on
+  detector link 01, `DSG-000112058` on link 02, and `DSG-000112059` on link
+  03; those links form a chain of three prismatic joints. The issue contains
+  revision-specific refs and geometry counts. The intended adapter identity
+  and correctness of those attachments still require a CAD owner's review.
+
 Collision output is a review aid, not a hardware interlock. Follow approved
 hardware operating procedures and independently verify physical clearance.
