@@ -21,6 +21,8 @@ manual acceptance evidence, not inferred from these small fixtures.
 Meshcat UI checks cover per-viewer comparison identity, isolated page resources,
 escaped metadata and cleanup. Comparison tests also cover identity transport
 and explicit warnings for historical viewers without browser labels.
+SDF compiler checks include the installed command's prepared-scene export and
+its Drake/MATLAB files and ZIP. They do not certify MATLAB import itself.
 
 CI skips Git LFS materialization and uses disposable fixture geometry. It does
 not download published geometry, rebuild real CAD, delete a workstation's caches,
@@ -35,7 +37,7 @@ uv run --extra dev --extra cad --extra drake --extra collision python -m pytest 
   tests/test_artifacts.py tests/test_storage.py tests/test_cad_catalog.py \
   tests/test_cache_inventory.py tests/test_stage_catalog.py \
   tests/test_collision.py tests/test_scene.py tests/test_memory.py tests/test_meshcat_ui.py \
-  tests/test_cache_lifecycle.py tests/test_comparison.py
+  tests/test_cache_lifecycle.py tests/test_comparison.py tests/test_sdf_compiler.py
 ```
 
 Run

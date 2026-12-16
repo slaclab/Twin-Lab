@@ -50,6 +50,12 @@ and [documentation index](index.md).
   The compiler remains part of artifact generation and the SDF-sharing workflow;
   do not remove it solely based on the historical issue without reviewing those
   dependencies and intended support.
+- Assign a 43841 CAD/model owner to [issue #37](https://github.com/slaclab/Twin-Lab/issues/37).
+  Two inventory comments flag potentially moving ignored pairs, but their exact
+  occurrence IDs were not found in the corresponding published SDF collision
+  names. Their physical mapping and clearance are not yet established. The
+  detector adapter identity and attachment also need review:
+  [issue #38](https://github.com/slaclab/Twin-Lab/issues/38).
 
 Collision output is a review aid, not a hardware interlock. Follow approved
 hardware operating procedures and independently verify physical clearance.

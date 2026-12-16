@@ -86,7 +86,10 @@ For a cataloged model, no file discovery is necessary:
 uv run slac-cad-catalog list
 uv run slac-cad-catalog list --json
 uv run slac-cad-catalog show dsg-000043841-948f9e9f8820
-uv run slac-collision --revision dsg-000043841-948f9e9f8820 --offline --port 7000
+uv run slac-cache fetch 4a977e1d80898540f6801b04c2fb7f3479a528b541a5ce2eea359b1e87d22989
+uv run slac-collision --revision dsg-000043841-948f9e9f8820 \
+  --bundle 4a977e1d80898540f6801b04c2fb7f3479a528b541a5ce2eea359b1e87d22989 \
+  --offline --port 7000
 ```
 
 Selectors may use a unique hash prefix; ambiguous selectors are rejected. The
@@ -548,23 +551,25 @@ geometry changes. Do not move an existing presentation tag to a newer commit.
 
 ## Compare Two Revisions
 
-After both are cached, prove their saved sources and artifact files remain
-available and valid without networking:
+After both selected bundles are cached, verify each exact revision and bundle
+without networking:
 
 ```bash
-uv run slac-cad-catalog compare OLD_REVISION NEW_REVISION
-uv run slac-collision --revision OLD_REVISION --offline --port 7000
-uv run slac-collision --revision NEW_REVISION --offline --port 7001
+uv run slac-cad-catalog verify OLD_REVISION --bundle OLD_BUNDLE --offline
+uv run slac-cad-catalog verify NEW_REVISION --bundle NEW_BUNDLE --offline
+uv run slac-collision --revision OLD_REVISION --bundle OLD_BUNDLE --offline --port 7000
+uv run slac-collision --revision NEW_REVISION --bundle NEW_BUNDLE --offline --port 7001
 ```
 
-`compare` verifies the saved STEP hashes, exact bundle associations, and both
-installed bundles, then emits a JSON report containing both revisions and
-whether their STEP hashes differ. It does not merely check that two directories
-exist. This is the acceptance check for a real two-CAD demonstration.
+`slac-cad-catalog compare OLD_REVISION NEW_REVISION` checks **every** registered
+bundle for both revisions, including local-only and legacy bindings, not just
+the two selected above. It can therefore fail on another device even when the
+two intended published bundles are installed. For supervised startup of exact
+selections, use [two-side comparison](comparison.md).
 
-Keep two Git worktrees and two environments. Each worktree has an independent
-artifact store and a committed reference to its selected CAD revision. In the
-old revision's terminal:
+For independent software worktrees, prepare a separate environment in each.
+Compatible current worktrees can share the configured durable artifact store;
+older worktrees may use legacy stores. In the old revision's terminal:
 
 ```bash
 uv run slac-collision "$inventory" --offline --port 7000

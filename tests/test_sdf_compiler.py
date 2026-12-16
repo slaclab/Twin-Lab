@@ -2,8 +2,11 @@ import csv
 import math
 import os
 import struct
+import subprocess
+import sysconfig
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 import yaml
@@ -225,6 +228,46 @@ def test_default_package_is_a_visual_only_drake_and_matlab_pair(tmp_path: Path) 
     loader = (sdf_path.parent / "load_in_matlab.m").read_text(encoding="utf-8")
     assert "sdfFile" in loader
     assert matlab_path.name in loader
+
+
+def test_compile_cli_exports_prepared_scene_and_shareable_zip(tmp_path: Path) -> None:
+    mesh = tmp_path / "fixed.obj"
+    _write_triangle_obj(mesh)
+    scene = tmp_path / "scene.yaml"
+    scene.write_text(
+        yaml.safe_dump(
+            {
+                "schema": "slac-stage-cad-scene/v6",
+                "instances": [{"ref": "A001", "model": "fixed", "mesh": str(mesh)}],
+                "motion_stage_meshes": {},
+                "attachments": [],
+                "motion_chains": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    package = tmp_path / "export package"
+    scripts = sysconfig.get_path("scripts")
+    assert scripts is not None
+    command = Path(scripts) / "slac-compile-sdf"
+    result = subprocess.run(
+        [str(command), str(scene), "--output-dir", str(package), "--model-name", "fixture"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Shareable ZIP:" in result.stdout
+    for model in ("fixture.sdf", "fixture_matlab.sdf"):
+        assert ET.parse(package / model).getroot().find(".//visual") is not None
+    with ZipFile(package.with_suffix(".zip")) as archive:
+        assert {
+            "export package/fixture.sdf",
+            "export package/fixture_matlab.sdf",
+            "export package/joint_metadata.csv",
+            "export package/load_in_matlab.m",
+        } <= set(archive.namelist())
 
 
 def test_hidden_static_stage_is_excluded_from_visuals_and_collisions(tmp_path: Path) -> None:
