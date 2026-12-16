@@ -3,6 +3,16 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - 43841 handoff trace
+
+- Trace the flagged 43841 refs and three detector adapter candidates through
+  the published bundles' saved manifests and collision models. Record
+  revision-specific evidence in issues #37 and #38 and summarize it in the
+  [handoff guide](docs/handoff.md#43841-bundle-trace-2026-12-15).
+- The stale ignore entries do not match collision names recovered by the viewer;
+  physical geometry coverage and adapter attachment still require CAD review.
+  No geometry, filters, or published artifacts changed.
+
 ## Unreleased - handoff validation
 
 - Correct model counts and exact-bundle commands, and clarify comparison,
