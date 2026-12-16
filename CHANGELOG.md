@@ -3,6 +3,19 @@
 User-facing workflow changes are recorded here for maintainers and coding agents.
 Entries do not replace the commit history or PR validation records.
 
+## Unreleased - handoff validation
+
+- Correct model counts and exact-bundle commands, and clarify comparison,
+  collision-filter and artifact-store limitations.
+- Track the unresolved 43841 collision occurrence mapping in issue #37 and
+  detector adapter identity/attachment in issue #38; no pinned inventories,
+  collision filters, or geometry changed.
+- Exercise the installed SDF compiler CLI with an isolated prepared scene and
+  check the exported Drake/MATLAB models and ZIP in the Python CI matrix.
+  MATLAB import and the full-size inventory CLI path remain separate checks.
+- After the Pillow update, GitHub's dependency graph reports 13.0.0 and all 43
+  previously open Pillow alerts were marked fixed on 2026-12-15.
+
 ## Unreleased - maintainer handoff
 
 - Add a maintainer handoff entry point covering receiving-device checks,

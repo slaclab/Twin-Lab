@@ -27,6 +27,14 @@ simulation.** The repository pins a pre-built geometry bundle hosted in
 [GitHub Releases](https://github.com/slaclab/Twin-Lab/releases/tag/geometry-43841-baseline).
 The viewer downloads it automatically on first use and reuses it afterward.
 
+**43841 review limitation:** Two inventory entries flag collision pairs for
+re-review, but their exact occurrence IDs were not found in the collision names
+of the corresponding published SDFs. Their geometry mapping and whether they
+can interfere remain unresolved; do not treat a clear report as proof of
+clearance for these components. See [issue #37](https://github.com/slaclab/Twin-Lab/issues/37)
+and verify physical clearance independently. The detector-adapter identity and
+attachment also need review: [issue #38](https://github.com/slaclab/Twin-Lab/issues/38).
+
 ### 1. Clone and install
 
 With Git, Git LFS, and `uv` installed, run the following in a Linux/WSL shell.
@@ -172,9 +180,9 @@ yet: it builds from its local STEP and caches the hulls, as
 [its README](cad/DSG-000095835/README.md) describes.
 
 Use `uv run slac-cad-catalog list --json` to discover registered assemblies,
-timestamped STEP revisions, and their exact bundle associations. A registered
-model can be opened with `uv run slac-collision --revision REVISION_ID`; there
-is no need to locate its dependent files manually. Use the catalog's `ingest`
+timestamped STEP revisions, and their exact bundle associations. Open one with
+`uv run slac-collision --revision REVISION_ID --bundle BUNDLE_ID`; an exact
+bundle is required when a revision has multiple bindings. Use the catalog's `ingest`
 command to preserve a new STEP alongside the old one before reviewing it.
 
 Pseudo-live archive playback from a known start time:
@@ -1159,12 +1167,13 @@ ignored_pairs:
     reason: touching at reviewed CAD home (-2.69 mm)
 ```
 
-That block is currently seeded from the home-pose report. The reviewed CAD home
-is an assembled state, so contact there is pre-existing rather than something
-motion caused; baselining it is what keeps the indicator off red at home and
-reserves red for interference the stages actually create. Those seven pairs have
-**not** been individually validated as by-design, so re-review them if a stack is
-re-modelled. Run
+The block includes some individually reviewed interfaces and some entries seeded
+from the home-pose report that have **not** been individually validated as
+by-design. An ignored pair is suppressed at every pose, not just at home.
+CAD refinement rechecks reported pairs, so it cannot validate an already
+excluded pair through that report.
+Re-review uncertain or moving pairs, including the unresolved mapping in
+[issue #37](https://github.com/slaclab/Twin-Lab/issues/37). Run
 [**`Verify contact against CAD`**](#correcting-for-the-hull-error-verify-contact-against-cad)
 at home before adding to this block: a pair that comes back `explained` is an
 artefact of the collision geometry, and recording it as expected contact hides a
@@ -1473,7 +1482,9 @@ uv run ruff format --check .
 
 ## Model status
 
-- Motion and rigid attachment ownership have been visually reviewed.
+- For 43841, motion and rigid attachment ownership have been visually reviewed,
+  with the detector-adapter mapping still unresolved; see
+  [issue #38](https://github.com/slaclab/Twin-Lab/issues/38).
 - The enclosure, two camera assemblies, shield cone, chamber, long-jet assembly,
   and detector stage 7948 are included as named world-fixed environment groups.
 - Viewer and SDF materials distinguish each stage model, adapters,
@@ -1485,14 +1496,17 @@ uv run ruff format --check .
 - Collision geometry is opt-in and lives in a separate package. Aggregate CAD
   meshes make poor convex hulls, so useful interference analysis needs the
   `convex` mode, which splits each part into CoACD hulls before Drake sees it.
-- The 43841 assembly has 27 scalar joints and 5613 convex collision hulls. Hull
-  mode reports contact almost everywhere because the enclosure hull is solid;
-  convex mode is the mode to trust.
+- The published complete 43841 baseline and November revisions each have
+  31 joints; their tested bundles contain 7,386 and 7,369 collision geometries,
+  respectively. Counts describe those exact bundles, not every revision.
+  Convex decomposition reduces false contacts from concave parts, but it does not
+  eliminate approximation error or replace review of filters and actual CAD.
 - Clearance is reported as a three-state readout: clear, close, and
   interference. Only interference is a hard finding; close tracks the warning
   band slider. Per-interface margins and a fully validated `ignored_pairs` list
   are still open; the current list is baselined from the home pose, not reviewed
-  pair by pair.
+  pair by pair. The mapping of the flagged pair in
+  [issue #37](https://github.com/slaclab/Twin-Lab/issues/37) remains unresolved.
 - The animation range slider is a travel heuristic and has not been
   clearance-verified; treat animated poses as candidates to check, not as
   cleared motion.
